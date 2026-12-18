@@ -1,0 +1,1 @@
+{:lint-as {jrecord.core/defjrecord clojure.core/defrecord}}
