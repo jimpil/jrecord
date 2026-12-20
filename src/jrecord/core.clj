@@ -45,6 +45,16 @@
                    ConstantDescs/CD_String
                    (.arrayType ConstantDescs/CD_MethodHandle)]))))
 
+(def cd-util (ClassDesc/of "clojure.lang.Util"))
+(def cd-ihasheq (ClassDesc/of "clojure.lang.IHashEq"))
+(def mtd-util-equiv
+  (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
+    ConstantDescs/CD_boolean (into-array ClassDesc [ConstantDescs/CD_Object ConstantDescs/CD_Object])))
+
+(def mtd-util-hasheq
+  (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
+    ConstantDescs/CD_int (into-array ClassDesc [ConstantDescs/CD_Object])))
+
 (defn class->desc
   "Converts a java.lang.Class (primitive or reference) to a ClassDesc."
   ^ClassDesc [^Class cls]
@@ -184,6 +194,33 @@
 
 (defn- emit-object-method
   [^ClassBuilder cb ^ClassDesc this-cd ^String method-name ^MethodTypeDesc mtd ^ConstantDesc/1 bsm-args]
+  (->> (fn [^CodeBuilder code]
+         (.aload code 0) ;; push `this` onto the stack
+         (case method-name
+           "hashCode"
+           (do
+             (.invokevirtual code this-cd "hasheq"
+                             (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
+                               ConstantDescs/CD_int (into-array ClassDesc [])))
+             (.ireturn code))
+
+           "equals"
+           (do
+             (.aload code 1) ;; push `obj` onto the stack
+             (.invokevirtual code this-cd "equiv"
+                             (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
+                               ConstantDescs/CD_boolean (into-array ClassDesc [ConstantDescs/CD_Object])))
+             (.ireturn code))
+
+           "toString"
+           (let [indy-mtd (.insertParameterTypes mtd 0 (into-array ClassDesc [this-cd]))]
+             (.invokedynamic code (DynamicCallSiteDesc/of bootstrap-method-handle method-name indy-mtd bsm-args))
+             (.areturn code))))
+       (.withMethodBody cb method-name mtd ClassFile/ACC_PUBLIC)))
+
+
+#_(defn- emit-object-method
+  [^ClassBuilder cb ^ClassDesc this-cd ^String method-name ^MethodTypeDesc mtd ^ConstantDesc/1 bsm-args]
   (let [indy-mtd (.insertParameterTypes mtd 0 (into-array ClassDesc [this-cd]))]
     (->> (fn [^CodeBuilder code]
            (.aload code 0)
@@ -253,7 +290,7 @@
 
     ;; IMapEntry entryAt(Object key)
     (->> (fn [^CodeBuilder code]
-           (doseq [{:keys [^String name ^ClassDesc cd ^TypeKind tk]} comp-list
+           (doseq [{:keys [^String name ^ClassDesc cd tk]} comp-list
                    :let [next-label (.newLabel code)
                          kw-name (str "__kw_" name)]]
              (.aload code 1)
@@ -387,12 +424,79 @@
                        ConstantDescs/CD_boolean (into-array ClassDesc [ConstantDescs/CD_Object]))
                      ClassFile/ACC_PUBLIC
                      (fn [^CodeBuilder code]
-                       (.aload code 0)
-                       (.aload code 1)
-                       (.invokevirtual code this-cd "equals"
-                                       (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                         ConstantDescs/CD_boolean (into-array ClassDesc [ConstantDescs/CD_Object])))
-                       (.ireturn code)))))
+                       (let [not-same-ref   (.newLabel code)
+                             is-instance    (.newLabel code)
+                             compare-fields (.newLabel code)
+                             return-false   (.newLabel code)
+                             other-slot     2   ;; slot 0 = this, slot 1 = obj (Object), slot 2 = other (this-cd)
+                             h1-slot        3   ;; int this._hasheq
+                             h2-slot        4]  ;; int other._hasheq
+
+                         ;; 1. Fast path: if (this == obj) return true;
+                         (.aload code 0)
+                         (.aload code 1)
+                         (.if_acmpne code not-same-ref)
+                         (.iconst_1 code)
+                         (.ireturn code)
+
+                         ;; 2. Type check: if (!(obj instanceof ThisRecord)) return false;
+                         (.labelBinding code not-same-ref)
+                         (.aload code 1)
+                         (.instanceOf code this-cd)
+                         (.ifne code is-instance)
+                         (.iconst_0 code)
+                         (.ireturn code)
+
+                         ;; 3. Cast obj to ThisRecord and store in slot 2
+                         (.labelBinding code is-instance)
+                         (.aload code 1)
+                         (.checkcast code this-cd)
+                         (.astore code other-slot)
+
+                         ;; 4. Fast-path reject: if both _hasheq != 0 and h1 != h2 -> return false
+                         (.aload code 0)
+                         (.getfield code this-cd "_hasheq" ConstantDescs/CD_int)
+                         (.istore code h1-slot)
+
+                         (.iload code h1-slot)
+                         (.ifeq code compare-fields) ;; if h1 == 0, skip straight to field comparison
+
+                         (.aload code other-slot)
+                         (.getfield code this-cd "_hasheq" ConstantDescs/CD_int)
+                         (.istore code h2-slot)
+
+                         (.iload code h2-slot)
+                         (.ifeq code compare-fields) ;; if h2 == 0, skip straight to field comparison
+
+                         (.iload code h1-slot)
+                         (.iload code h2-slot)
+                         (.if_icmpne code return-false) ;; both non-zero and unequal -> return false!
+
+                         ;; 5. Compare every field using clojure.lang.Util.equiv(a, b)
+                         (.labelBinding code compare-fields)
+                         (doseq [{:keys [name cd tk]} comp-list] ;; assuming `desc` is ClassDesc for each field
+                           (.aload code 0)
+                           (.getfield code this-cd name cd)
+                           (box-primitive-if-needed code tk)
+
+                           (.aload code other-slot)
+                           (.getfield code this-cd name cd)
+                           (box-primitive-if-needed code tk)
+
+                           (.invokestatic code cd-util "equiv" mtd-util-equiv)
+                           (.ifeq code return-false))
+
+                         ;; All fields matched -> return true
+                         (.iconst_1 code)
+                         (.ireturn code)
+
+                         ;; Any mismatch -> return false
+                         (.labelBinding code return-false)
+                         (.iconst_0 code)
+                         (.ireturn code))))
+    ))
+
+(defn- emit-hasheq-methods [])
 
 
 (defn- emit-counted-and-seqable-methods
@@ -519,7 +623,7 @@
           this-cd
           (fn [^ClassBuilder cb]
             (let [^AccessFlag/1 flags (into-array AccessFlag [AccessFlag/PUBLIC AccessFlag/FINAL])
-                  all-ifaces (into [cd-irecord cd-associative cd-counted cd-seqable cd-iobj]
+                  all-ifaces (into [cd-irecord cd-associative cd-counted cd-seqable cd-iobj cd-ihasheq]
                                    (map class->desc interfaces))
                   ctor-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
                              ConstantDescs/CD_void
@@ -533,6 +637,7 @@
               (.withInterfaceSymbols cb ^List all-ifaces)
               ;; 1. Hidden __meta field (NOT added to RecordAttribute or bsm-args!)
               (.withField cb "__meta" cd-ipmap (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_FINAL))
+              (.withField cb "_hasheq" ConstantDescs/CD_int ClassFile/ACC_PRIVATE)
 
               ;; 2. RecordAttribute
               (.with cb
@@ -631,8 +736,50 @@
               (emit-ilookup-methods cb this-cd comp-list)
               (emit-counted-and-seqable-methods cb this-cd comp-list)
               (emit-associative-methods cb this-cd comp-list full-ctor-mtd)
+              ;;(emit-hasheq-methods cb this-cd comp-list)
               (emit-iobj-methods cb this-cd comp-list full-ctor-mtd)
               (emit-static-create-method cb this-cd comp-list full-ctor-mtd)
+
+              (.withMethodBody cb "hasheq"
+                               (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_int (into-array ClassDesc []))
+                               ClassFile/ACC_PUBLIC
+                               (fn [^CodeBuilder code]
+                                 (let [compute-label (.newLabel code)
+                                       hash-slot     1] ;; slot 0 = this, slot 1 = cached int h
+
+                                   ;; 1. int h = this._hasheq;
+                                   (.aload code 0)
+                                   (.getfield code this-cd "_hasheq" ConstantDescs/CD_int)
+                                   (.istore code hash-slot)
+
+                                   ;; 2. if (h == 0) goto compute;
+                                   (.iload code hash-slot)
+                                   (.ifeq code compute-label)
+
+                                   ;; 3. return h;
+                                   (.iload code hash-slot)
+                                   (.ireturn code)
+
+                                   ;; 4. Compute hash
+                                   (.labelBinding code compute-label)
+                                   (.iconst_1 code)
+                                   (doseq [{:keys [name cd tk]} comp-list]
+                                     (.bipush code 31)
+                                     (.imul code)     ;; result * 31
+                                     (.aload code 0)
+                                     (.getfield code this-cd name cd)
+                                     (box-primitive-if-needed code tk)
+                                     (.invokestatic code cd-util "hasheq" mtd-util-hasheq)
+                                     (.iadd code))    ;; (result * 31) + Util.hasheq(field)
+                                   (.istore code hash-slot)
+
+                                   ;; 5. this._hasheq = h; return h;
+                                   (.aload code 0)
+                                   (.iload code hash-slot)
+                                   (.putfield code this-cd "_hasheq" ConstantDescs/CD_int)
+                                   (.iload code hash-slot)
+                                   (.ireturn code))))
+
 
               ;; Object methods (equals, hashCode, toString)
               (let [overridden (into #{} (map :name) methods)]
@@ -764,14 +911,14 @@
 
 
        ;; 4. Emit positional and map constructors
-       (defn ~pos-ctor [~@fields] (new ~fqcn-sym ~@fields))
-       (defn ~map-ctor [~'m] (new ~fqcn-sym ~@(map (fn [kw] `(~kw ~'m)) field-kws)))
+       (defn ~(with-meta pos-ctor {:tag rec-name}) [~@fields] (new ~fqcn-sym ~@fields))
+       (defn ~(with-meta map-ctor {:tag rec-name}) [~'m] (new ~fqcn-sym ~@(map (fn [kw] `(~kw ~'m)) field-kws)))
 
-       (defmethod clojure.core/print-method ~fqcn-sym [~'rec ^java.io.Writer ~'w]
+       (defmethod clojure.core/print-method ~fqcn-sym [~'rec  ~(with-meta 'w {:tag 'java.io.Writer})]
          (.write ~'w ~(str "#" fqcn))
          (clojure.core/print-method (into {} ~'rec) ~'w))
 
-       (defmethod clojure.core/print-dup ~fqcn-sym [~'rec ^java.io.Writer ~'w]
+       (defmethod clojure.core/print-dup ~fqcn-sym [~'rec ~(with-meta 'w {:tag 'java.io.Writer})]
          (.write ~'w ~(str "#" fqcn))
          (clojure.core/print-dup (into {} ~'rec) ~'w))
 

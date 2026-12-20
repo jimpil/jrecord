@@ -1,6 +1,10 @@
 (ns jrecord.core-test
   (:require [clojure.test :refer [deftest is testing]]
-            [jrecord.core :refer [defjrecord]]))
+            [jrecord.core :refer [defjrecord]])
+  (:import [java.lang.reflect RecordComponent]
+           [java.util HashMap HashSet]))
+
+(set! *warn-on-reflection* true)
 
 ;; ---------------------------------------------------------------------------
 ;; Test Fixtures: Protocols & Records
@@ -35,7 +39,7 @@
 (defjrecord EmptyRec [])
 
 ;; ---------------------------------------------------------------------------
-;; 1. JVM Record Reflection & Primitive Handling
+;; JVM Record Reflection & Primitive Handling
 ;; ---------------------------------------------------------------------------
 
 (deftest jvm-record-semantics-test
@@ -43,9 +47,9 @@
     (is (.isRecord Point))
     (is (record? (->Point 1.0 2.0 10 "origin")))
     (let [comps (.getRecordComponents Point)]
-      (is (= ["x" "y" "id" "label"] (mapv #(.getName %) comps)))
+      (is (= ["x" "y" "id" "label"] (mapv #(.getName ^RecordComponent %) comps)))
       (is (= [Double/TYPE Double/TYPE Long/TYPE String]
-             (mapv #(.getType %) comps)))))
+             (mapv #(.getType ^RecordComponent %) comps)))))
 
   (testing "Direct Java accessor methods work without reflection"
     (let [^Point p (->Point 3.5 4.5 99 "pt")]
@@ -54,7 +58,7 @@
       (is (= 99 (.id p)))
       (is (= "pt" (.label p)))))
 
-  (testing "Empty zero-component record works cleanly"
+  (testing "Empty zero-component record"
     (let [e (->EmptyRec)]
       (is (.isRecord EmptyRec))
       (is (record? e))
@@ -63,7 +67,7 @@
       (is (= e (map->EmptyRec {}))))))
 
 ;; ---------------------------------------------------------------------------
-;; 2. ObjectMethods (equals, hashCode, toString) & Overrides
+;; ObjectMethods (equals, hashCode, toString) & Overrides
 ;; ---------------------------------------------------------------------------
 
 (deftest object-methods-test
@@ -81,7 +85,7 @@
       (is (= "CustomStrRec[u-42, ***]" (str r))))))
 
 ;; ---------------------------------------------------------------------------
-;; 3. ILookup, Destructuring, Counted & Seqable
+;; ILookup, Destructuring, Counted & Seqable
 ;; ---------------------------------------------------------------------------
 
 (deftest lookup-and-collections-test
@@ -108,7 +112,7 @@
       (is (= {:x 10.0 :y 20.0 :id 5 :label "node"} (into {} p))))))
 
 ;; ---------------------------------------------------------------------------
-;; 4. Associative & IPersistentCollection
+;; Associative & IPersistentCollection
 ;; ---------------------------------------------------------------------------
 
 (deftest associative-test
@@ -136,12 +140,12 @@
       (is (thrown? UnsupportedOperationException (empty p))))))
 
 ;; ---------------------------------------------------------------------------
-;; 5. Metadata Support (IObj)
+;; Metadata Support (IObj)
 ;; ---------------------------------------------------------------------------
 
 (deftest metadata-iobj-test
   (let [p1 (->Point 1.0 2.0 3 "m")
-        p2 (with-meta p1 {:version 1 :source :test})]
+        ^Point p2 (with-meta p1 {:version 1 :source :test})]
     (testing "with-meta attaches metadata without breaking value equality"
       (is (nil? (meta p1)))
       (is (= {:version 1 :source :test} (meta p2)))
@@ -154,7 +158,7 @@
         (is (= 99 (:id p3)))))))
 
 ;; ---------------------------------------------------------------------------
-;; 6. Inline Protocols, Multi-Arity & Java Interfaces
+;; Inline Protocols, Multi-Arity & Java Interfaces
 ;; ---------------------------------------------------------------------------
 
 (deftest protocols-and-interfaces-test
@@ -167,11 +171,11 @@
       (is (= (->Point 7.0 9.0 1 "a") (scale-by p1 2 1))))
 
     (testing "Java interface implementation (Comparable)"
-      (is (neg? (.compareTo p1 p2)))
+      (is (neg? (.compareTo ^Comparable p1 p2)))
       (is (= [p1 p2] (sort [p2 p1]))))))
 
 ;; ---------------------------------------------------------------------------
-;; 7. EDN Printing & Reader Round-Trip (print-method + static create)
+;; EDN Printing & Reader Round-Trip (print-method + static create)
 ;; ---------------------------------------------------------------------------
 
 (deftest edn-print-and-read-test
@@ -182,3 +186,114 @@
       (is (= "#jrecord.core_test.Point{:x 1.5, :y 2.5, :id 42, :label \"edn\"}" printed))
       (is (instance? Point p2))
       (is (= p1 p2)))))
+
+;; --------------------------------------
+(defjrecord Pair [a b])
+(defjrecord OtherPair [a b])
+(defjrecord PrimRec [^long l ^double d flag obj])
+
+(deftest basic-equality-and-type-checks
+  (testing "Same record type and values are equal (= and .equals)"
+    (let [r1 (->Pair 1 :foo)
+          r2 (->Pair 1 :foo)]
+      (is (= r1 r1))
+      (is (= r1 r2))
+      (is (.equals r1 r2))
+      (is (= (hash r1) (hash r2)))
+      (is (= (.hashCode r1) (.hashCode r2)))))
+
+  (testing "Different values are unequal"
+    (is (not= (->Pair 1 :foo) (->Pair 2 :foo)))
+    (is (not= (->Pair 1 :foo) (->Pair 1 :bar))))
+
+  (testing "Different record types with identical fields are unequal"
+    (let [p (->Pair 1 2)
+          o (->OtherPair 1 2)]
+      (is (not= p o))
+      (is (not (.equals p o)))))
+
+  (testing "Record is not equal to a plain map or nil"
+    (let [p (->Pair 1 2)]
+      (is (not= p {:a 1 :b 2}))
+      (is (not= {:a 1 :b 2} p))
+      (is (some? p))
+      (is (not (.equals p nil)))))
+
+  (testing "Zero-field records"
+    (let [e1 (->EmptyRec)
+          e2 (->EmptyRec)]
+      (is (= e1 e2))
+      (is (= (hash e1) (hash e2))))))
+
+(deftest clojure-equivalence-and-hashing
+  (testing "Numeric equivalence across Long and BigInt (1 vs 1N)"
+    (let [r1 (->Pair 1 :x)
+          r2 (->Pair 1N :x)]
+      (is (= r1 r2))
+      (is (.equals r1 r2))
+      (is (= (hash r1) (hash r2)))
+      (is (= (.hashCode r1) (.hashCode r2)))))
+
+  (testing "Nested Clojure collections (vector vs list)"
+    (let [r1 (->Pair [1 2 3] {:k "v"})
+          r2 (->Pair '(1 2 3) (array-map :k "v"))]
+      (is (= r1 r2))
+      (is (= (hash r1) (hash r2)))))
+
+  (testing "Works properly in Clojure sets and as map keys"
+    (let [r1 (->Pair 1 [10 20])
+          r2 (->Pair 1N '(10 20))
+          s  #{r1}
+          m  {r1 :found}]
+      (is (contains? s r2))
+      (is (= :found (get m r2)))
+      (is (= 1 (count (conj s r2)))))))
+
+(deftest primitive-fields-and-edge-cases
+  (testing "Primitive boxing in equiv and hasheq"
+    (let [p1 (->PrimRec 42 3.14 true "hi")
+          p2 (->PrimRec 42 3.14 true "hi")
+          p3 (->PrimRec 99 3.14 true "hi")]
+      (is (= p1 p2))
+      (is (= (hash p1) (hash p2)))
+      (is (not= p1 p3))))
+
+  (testing "Floating-point edge cases (-0.0 vs +0.0, NaN)"
+    ;; In Clojure, (= -0.0 0.0) is true and (= ##NaN ##NaN) is false
+    (let [z1 (->PrimRec 1 0.0 false nil)
+          z2 (->PrimRec 1 -0.0 false nil)
+          n1 (->PrimRec 1 ##NaN false nil)
+          n2 (->PrimRec 1 ##NaN false nil)]
+      (is (= z1 z2))
+      (is (= (hash z1) (hash z2)))
+      (is (not= n1 n2)))))
+
+(deftest cached-hash-and-fast-reject
+  (testing "Repeated hash calls return consistent results (exercises _hasheq cache)"
+    (let [r1 (->Pair "alpha" [1 2 3])
+          r2 (->Pair "alpha" '(1 2 3))
+          r3 (->Pair "beta" [1 2 3])]
+      ;; First call populates _hasheq; second call hits cache
+      (is (= (hash r1) (hash r1)))
+      (is (= (hash r1) (hash r2)))
+      ;; Now that r1 and r3 have cached _hasheq, equality hits the fast-reject path
+      (is (not= r1 r3))
+      (is (= r1 r2))))
+
+  (testing "Records with hash value 0 still work safely"
+    ;; Empty string "" has hash 0 in Java/Clojure
+    (let [r1 (->Pair "" nil)
+          r2 (->Pair "" nil)]
+      (is (= r1 r2))
+      (is (= (hash r1) (hash r2))))))
+
+(deftest java-collections-interop
+  (testing "Java HashMap and HashSet stay consistent with Clojure collections"
+    (let [r1    (->Pair 1 [1 2])
+          r2    (->Pair 1N '(1 2))
+          jmap  (HashMap.)
+          jset  (HashSet.)]
+      (.put jmap r1 :ok)
+      (.add jset r1)
+      (is (= :ok (.get jmap r2)))
+      (is (.contains jset r2)))))
