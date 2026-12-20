@@ -1,10 +1,76 @@
 # jrecord
 
-A Clojure library designed to ... well, that part is up to you.
+## What
 
-## Usage
+An alternative (but *not* a drop-in replacement) to Clojure's `defrecord`, backed by a native Java record.
 
-FIXME
+### Features
+
+Long story short, `defjrecord` will produce a Java record implementing the following Clojure interfaces:
+
+- `clojure.lang.ILookup` - enables member-lookup via keywords
+- `clojure.lang.Counted` - enables `count`
+- `clojure.lang.Seqable` - enables `seq`
+- `clojure.lang.IPersistentCollection` - enables `cons`/`equiv`
+- `clojure.lang.Associative` - enables `assoc`/`contains?`
+- `clojure.lang.IObj` - enables `meta`/`with-meta`
+
+## How
+ 
+There is no api really - just a single macro (i.e. `defjrecord`), so I like to refer to it w/o alias:
+
+```clj
+(require '[jrecord.core :refer [defjrecord])
+
+;; define dummy protocol 
+(defprotocol Describable 
+  (describe [this tag]))
+ 
+;; define Java record with inline protocol impl  
+(defjrecord Item [^String title ^long qty]
+  Describable
+  (describe [this tag] 
+    (str tag ": " title " x" qty))
+  Object
+  (toString [this] 
+    (str title "(" qty ")")))  
+    
+;; Observe the following:
+(let [a (->Item "Widget" 3)              ;; positional ctor
+        {:keys [title qty]} a]           ;; destructuring
+    {:record      (record? a)            ;; true
+     :java-record? (.isRecord (class a)) ;; true
+     :lookup       (:title a)            ;; "Widget"
+     :destructured [title qty]           ;; ["Widget" 3] 
+     :counted      (count a)             ;; 2
+     :seq          (seq a)               ;; ([:title "Widget"] [:qty 3])
+     :protocol     (describe a "STOCK")  ;; "STOCK: Widget x3"
+     :custom-str   (str a)}              ;; "Widget(3)"
+    
+    (let [b (assoc a :qty 5)               ;; works as long as the key exists
+          {:keys [title qty]} b]
+      {:record      (record? b)            ;; true
+       :java-record? (.isRecord (class b)) ;; true
+       :lookup       (:title b)            ;; "Widget"
+       :destructured [title qty]           ;; ["Widget" 5]
+       :counted      (count b)             ;; 2
+       :seq          (seq b)               ;; ([:title "Widget"] [:qty 5])
+       :protocol     (describe b "STOCK")  ;; "STOCK: Widget x5"
+       :custom-str   (str b)}))            ;; "Widget(5)"    
+```
+
+## `defjrecord` VS `defrecord`
+
+The main difference is essentially the fact that regular `defrecord` will produce a class implementing `IPersistentMap`, whereas `defjrecord` does NOT. As a result, the following don't work quite the same (or don't work at all).
+
+### `assoc`/`conj`
+These will work the same across both constructs, as long as the key being associated already exists. If it doesn't, the Java record (per `defjrecord`) will throw. In other words, Java records have fixed members.
+
+### `dissoc`
+Since new members cannot be added to a Java record, it follows that existing members cannot be removed either. Therefore, avoid calling `dissoc` (even if they key doesn't exist), as it will throw.
+
+### `empty`
+Same as `dissoc` - i.e. not supported. 
 
 ## License
 

@@ -213,16 +213,16 @@
 
     ;; 2. Object valAt(Object key, Object notFound)
     (->> (fn [^CodeBuilder code]
-           (doseq [{:keys [^String name ^ClassDesc cd ^TypeKind tk]} comp-list]
-             (let [next-label (.newLabel code)]
-               (.aload code 1)
-               (.getstatic code this-cd (str "__kw_" name) cd-keyword)
-               (.if_acmpne code next-label)
-               (.aload code 0)
-               (.getfield code this-cd name cd)
-               (box-primitive-if-needed code tk)
-               (.areturn code)
-               (.labelBinding code next-label)))
+           (doseq [{:keys [^String name ^ClassDesc cd ^TypeKind tk]} comp-list
+                   :let [next-label (.newLabel code)]]
+             (.aload code 1)
+             (.getstatic code this-cd (str "__kw_" name) cd-keyword)
+             (.if_acmpne code next-label)
+             (.aload code 0)
+             (.getfield code this-cd name cd)
+             (box-primitive-if-needed code tk)
+             (.areturn code)
+             (.labelBinding code next-label))
            (.aload code 2)
            (.areturn code))
          (.withMethodBody cb "valAt" val-at-2 ClassFile/ACC_PUBLIC))))
@@ -239,58 +239,59 @@
                        cd-mape (into-array ClassDesc [ConstantDescs/CD_Object ConstantDescs/CD_Object]))]
     ;;  boolean containsKey(Object key)
     (->> (fn [^CodeBuilder code]
-           (doseq [{:keys [^String name]} comp-list]
-             (let [next-label (.newLabel code)]
-               (.aload code 1)
-               (.getstatic code this-cd (str "__kw_" name) cd-keyword)
-               (.if_acmpne code next-label)
-               (.iconst_1 code)
-               (.ireturn code)
-               (.labelBinding code next-label)))
+           (doseq [{:keys [^String name]} comp-list
+                   :let [next-label (.newLabel code)]]
+             (.aload code 1)
+             (.getstatic code this-cd (str "__kw_" name) cd-keyword)
+             (.if_acmpne code next-label)
+             (.iconst_1 code)
+             (.ireturn code)
+             (.labelBinding code next-label))
            (.iconst_0 code)
            (.ireturn code))
          (.withMethodBody cb "containsKey" contains-mtd ClassFile/ACC_PUBLIC))
 
     ;; IMapEntry entryAt(Object key)
     (->> (fn [^CodeBuilder code]
-           (doseq [{:keys [^String name ^ClassDesc cd ^TypeKind tk]} comp-list]
-             (let [next-label (.newLabel code)]
-               (.aload code 1)
-               (.getstatic code this-cd (str "__kw_" name) cd-keyword)
-               (.if_acmpne code next-label)
-               (.getstatic code this-cd (str "__kw_" name) cd-keyword)
-               (.aload code 0)
-               (.getfield code this-cd name cd)
-               (box-primitive-if-needed code tk)
-               (.invokestatic code cd-mape "create" mape-of-mtd)
-               (.areturn code)
-               (.labelBinding code next-label)))
+           (doseq [{:keys [^String name ^ClassDesc cd ^TypeKind tk]} comp-list
+                   :let [next-label (.newLabel code)
+                         kw-name (str "__kw_" name)]]
+             (.aload code 1)
+             (.getstatic code this-cd kw-name cd-keyword)
+             (.if_acmpne code next-label)
+             (.getstatic code this-cd kw-name cd-keyword)
+             (.aload code 0)
+             (.getfield code this-cd name cd)
+             (box-primitive-if-needed code tk)
+             (.invokestatic code cd-mape "create" mape-of-mtd)
+             (.areturn code)
+             (.labelBinding code next-label))
            (.aconst_null code)
            (.areturn code))
          (.withMethodBody cb "entryAt" entry-mtd ClassFile/ACC_PUBLIC))
 
     ;; Associative assoc(Object key, Object val)
     (->> (fn [^CodeBuilder code]
-           (doseq [[target-idx {:keys [^String name]}] (map-indexed vector comp-list)]
-             (let [next-label (.newLabel code)]
-               (.aload code 1)
-               (.getstatic code this-cd (str "__kw_" name) cd-keyword)
-               (.if_acmpne code next-label)
-               ;; Instantiate new ThisRecord(field0, ..., newVal, ..., fieldN, this.__meta)
-               (.new_ code this-cd)
-               (.dup code)
-               (doseq [[idx {:keys [^String name ^Class cls ^ClassDesc cd]}] (map-indexed vector comp-list)]
-                 (if (= idx target-idx)
-                   (do (.aload code 2)
-                       (unbox-or-cast-arg code cls))
-                   (do (.aload code 0)
-                       (.getfield code this-cd name cd))))
-               ;; Push existing __meta field as final constructor arg
-               (.aload code 0)
-               (.getfield code this-cd "__meta" cd-ipmap)
-               (.invokespecial code this-cd ConstantDescs/INIT_NAME full-ctor-mtd)
-               (.areturn code)
-               (.labelBinding code next-label)))
+           (doseq [[target-idx {:keys [^String name]}] (map-indexed vector comp-list)
+                   :let [next-label (.newLabel code)]]
+             (.aload code 1)
+             (.getstatic code this-cd (str "__kw_" name) cd-keyword)
+             (.if_acmpne code next-label)
+             ;; Instantiate new ThisRecord(field0, ..., newVal, ..., fieldN, this.__meta)
+             (.new_ code this-cd)
+             (.dup code)
+             (doseq [[idx {:keys [^String name ^Class cls ^ClassDesc cd]}] (map-indexed vector comp-list)]
+               (if (= idx target-idx)
+                 (do (.aload code 2)
+                     (unbox-or-cast-arg code cls))
+                 (do (.aload code 0)
+                     (.getfield code this-cd name cd))))
+             ;; Push existing __meta field as final constructor arg
+             (.aload code 0)
+             (.getfield code this-cd "__meta" cd-ipmap)
+             (.invokespecial code this-cd ConstantDescs/INIT_NAME full-ctor-mtd)
+             (.areturn code)
+             (.labelBinding code next-label))
            ;; Unknown key -> throw IllegalArgumentException
            (.new_ code cd-iae)
            (.dup code)
@@ -302,7 +303,7 @@
          (.withMethodBody cb "assoc" assoc-mtd ClassFile/ACC_PUBLIC))
 
     ;; IPersistentCollection.cons(Object o) -> delegate to RT/conj or MapEntry
-    ;; 4. IPersistentCollection.cons(Object o) -> supports IMapEntry and 2-element IPersistentVector
+    ;;  supports IMapEntry and 2-element IPersistentVector
     (->> (fn [^CodeBuilder code]
            (let [check-vec (.newLabel code)
                  throw-uoe (.newLabel code)]
@@ -779,24 +780,24 @@
 (comment
 
   (defprotocol Describable
-    (describe-item [this tag]))
+    (describe [this tag]))
 
   (defjrecord Item [^String title ^long qty]
     Describable
-    (describe-item [this tag] (str tag ": " title " x" qty))
+    (describe [this tag] (str tag ": " title " x" qty))
     Object
     (toString [this] (str title "(" qty ")")))
 
   (let [a (->Item "Widget" 3)
         b (assoc a :qty 5)
         {:keys [title qty]} b]
-    {:is-record?   (record? a)
-     :java-record? (.isRecord Item)
-     :lookup       (:title a)
+    {:is-record?   (record? b)
+     :java-record? (.isRecord (class b))
+     :lookup       (:title b)
      :destructured [title qty]
      :count        (count b)
      :seq          (seq b)
-     :protocol     (describe-item b "STOCK")
+     :protocol     (describe b "STOCK")
      :custom-str   (str b)})
 
   (def r1 (with-meta (->Item "Widget" 3) {:source :db}))
@@ -808,6 +809,7 @@
 
   (= r1 r2)        ;; => true
   (instance? Item r2) ;; => true
+
 
 
   )
