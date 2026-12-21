@@ -895,19 +895,19 @@
        (declare ~pos-ctor ~map-ctor)
 
        ;; Emit top-level private Vars for each interface/protocol method (compiled normally during AOT)
-       ~@(for [{:keys [params body var-sym]} methods]
-           (let [this-sym     (with-meta (first params) {:tag fqcn-sym})
-                 typed-params (into [this-sym] (rest params))
-                 param-set    (set (map name params))
-                 field-binds  (mapcat (fn [f]
-                                        (when-not (contains? param-set (name f))
-                                          (let [clean-f (with-meta f nil)]
-                                            [clean-f `(. ~this-sym ~clean-f)])))
-                                      fields)]
-             `(def ~(with-meta var-sym {:private true})
-                (fn ~typed-params
-                  (let [~@field-binds]
-                    ~@body)))))
+       ~@(for [{:keys [params body var-sym]} methods
+               :let [this-sym     (with-meta (first params) {:tag fqcn-sym})
+                     typed-params (into [this-sym] (rest params))
+                     param-set    (set (map name params))
+                     field-binds  (mapcat (fn [f]
+                                            (when-not (contains? param-set (name f))
+                                              (let [clean-f (with-meta f nil)]
+                                                [clean-f `(. ~this-sym ~clean-f)])))
+                                          fields)]]
+           `(def ~(with-meta var-sym {:private true})
+              (fn ~typed-params
+                (let [~@field-binds]
+                  ~@body))))
 
 
        ;; 4. Emit positional and map constructors

@@ -13,6 +13,7 @@ Long story short, `defjrecord` will produce a Java record implementing the follo
 - `clojure.lang.Seqable` - enables `seq`
 - `clojure.lang.IPersistentCollection` - enables `cons`/`equiv`
 - `clojure.lang.Associative` - enables `assoc`/`contains?`
+- `clojure.lang.IHashEq` - enables `hash` & stable equality
 - `clojure.lang.IObj` - enables `meta`/`with-meta`
 
 ## How
@@ -61,20 +62,23 @@ There is no api really - just a single macro (i.e. `defjrecord`), so I like to r
 
 ## `defjrecord` VS `defrecord`
 
-The main difference is essentially the fact that regular `defrecord` will produce a class implementing `IPersistentMap`, whereas `defjrecord` does NOT. As a result, the following don't work quite the same (or don't work at all).
+The main difference is essentially the fact that regular `defrecord` will produce a class implementing `IPersistentMap`, 
+whereas `defjrecord` does NOT. As a result, the following don't work quite the same (or don't work at all).
 
 ### `assoc`/`conj`
-These will work the same across both constructs, as long as the key being associated already exists. If it doesn't, the Java record (per `defjrecord`) will throw. In other words, Java records have fixed members.
+These will work the same across both constructs, as long as the key being associated already exists. If it doesn't, the Java record (per `defjrecord`) will throw. In other words, Java records have fixed members, and `defjrecord` does **NOT** 
+spill over to a map.
 
 ### `dissoc`
-Since new members cannot be added to a Java record, it follows that existing members cannot be removed either. Therefore, avoid calling `dissoc` (even if they key doesn't exist), as it will throw.
+Since new members cannot be added to a Java record, it follows that existing members cannot be removed either. 
+Therefore, avoid calling `dissoc` (even if they key doesn't exist), as it will throw.
 
 ### `empty`
 Same as `dissoc` - i.e. not supported. 
 
 ## License
 
-Copyright © 2026 FIXME
+Copyright © 2026 Dimitrios Piliouras
 
 This program and the accompanying materials are made available under the
 terms of the Eclipse Public License 2.0 which is available at
