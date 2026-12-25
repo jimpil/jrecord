@@ -67,57 +67,38 @@
                   full-ctor-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
                                   ConstantDescs/CD_void
                                   (into-array ClassDesc (conj (mapv :cd comp-list) desc/cd-ipmap)))]
-              ;; Class header + interfaces
-              (.withFlags cb flags)
-              (.withSuperclass cb desc/cd-record)
-              (.withInterfaceSymbols cb ^List all-ifaces)
-              ;; Hidden __meta field (NOT added to RecordAttribute or bsm-args!)
-              (.withField cb "__meta" desc/cd-ipmap (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_FINAL))
-              (.withField cb "_hasheq" ConstantDescs/CD_int ClassFile/ACC_PRIVATE)
-
-              ;; RecordAttribute
-              (.with cb
-                     ^ClassElement
-                     (RecordAttribute/of
-                       ^List (mapv (fn [{:keys [name cd]}]
-                                     (RecordComponentInfo/of ^String name ^ClassDesc cd (List/of)))
-                                   comp-list)))
-
-              ;; Record component backing fields
-              (doseq [{:keys [^String name ^ClassDesc cd]} comp-list]
-                (.withField cb name cd (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_FINAL)))
-
-              ;; Static IFn backing fields for interface methods
-              (doseq [{:keys [field-name]} methods]
-                (.withField cb ^String field-name desc/cd-ifn (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_STATIC ClassFile/ACC_FINAL)))
-
-              ;; Static Keyword fields: __kw_<name>
-              (doseq [{:keys [^String name]} comp-list]
-                (.withField cb (str "__kw_" name) desc/cd-keyword (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_STATIC ClassFile/ACC_FINAL)))
-
-              ;; Static initializer <clinit>
-              (emit/clinit cb this-cd comp-list methods)
-              ;; Full constructor: (comp0, ..., compN, IPersistentMap __meta)
-              (emit/full-ctor cb this-cd comp-list full-ctor-mtd)
-              ;; Canonical constructor: (comp0, ..., compN) -> delegates to full constructor with null __meta
-              (emit/canon-ctor cb this-cd comp-list ctor-mtd full-ctor-mtd)
-
-              ;; Record component accessors
-              (doseq [{:keys [^String name ^ClassDesc cd ^TypeKind tk]} comp-list
-                      :let [acc-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of cd (make-array ClassDesc 0))]]
-                (->> (fn [^CodeBuilder code]
-                       (.aload code 0)
-                       (.getfield code this-cd name cd)
-                       (emit/return-for-typekind code tk))
-                     (.withMethodBody cb name acc-mtd ClassFile/ACC_PUBLIC)))
-
-              ;; Clojure-related methods
-              (emit/ilookup-methods cb this-cd comp-list)
-              (emit/counted-and-seqable-methods cb this-cd comp-list)
-              (emit/associative-methods cb this-cd comp-list full-ctor-mtd)
-              (emit/hasheq-methods cb this-cd comp-list)
-              (emit/iobj-methods cb this-cd comp-list full-ctor-mtd)
-              (emit/static-create-method cb this-cd comp-list full-ctor-mtd)
+              (-> cb
+                  ;; Class header + interfaces
+                  (.withFlags flags)
+                  (.withSuperclass desc/cd-record)
+                  (.withInterfaceSymbols ^List all-ifaces)
+                  ;; Hidden __meta field (NOT added to RecordAttribute or bsm-args!)
+                  (.withField "__meta" desc/cd-ipmap (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_FINAL))
+                  (.withField "_hasheq" ConstantDescs/CD_int ClassFile/ACC_PRIVATE)
+                  ;; RecordAttribute
+                  (.with
+                    ^ClassElement
+                    (RecordAttribute/of
+                      ^List (mapv (fn [{:keys [name ^ClassDesc cd]}]
+                                    (RecordComponentInfo/of ^String name cd (List/of)))
+                                  comp-list)))
+                  ;; All the component fields and their accessors
+                  (emit/with-component-fields this-cd comp-list)
+                  (emit/with-methods this-cd methods)
+                  ;; Static initializer <clinit>
+                  (emit/clinit this-cd comp-list methods)
+                  ;; Full constructor: (comp0, ..., compN, IPersistentMap __meta)
+                  (emit/full-ctor this-cd comp-list full-ctor-mtd)
+                  ;; Canonical constructor: (comp0, ..., compN) -> delegates to full constructor with null __meta
+                  (emit/canon-ctor this-cd comp-list ctor-mtd full-ctor-mtd)
+                  ;; Clojure-related methods
+                  (emit/ilookup-methods this-cd comp-list)
+                  (emit/counted-and-seqable-methods this-cd comp-list)
+                  (emit/associative-methods this-cd comp-list full-ctor-mtd)
+                  (emit/hasheq-method this-cd comp-list)
+                  (emit/iobj-methods this-cd comp-list full-ctor-mtd)
+                  (emit/create-method this-cd comp-list full-ctor-mtd)
+                  )
 
               ;; Object methods (equals, hashCode, toString)
               (let [overridden (into #{} (map :name) methods)]
@@ -136,29 +117,7 @@
                                       (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
                                         ConstantDescs/CD_String (make-array ClassDesc 0))
                                       bsm-args)))
-
-              ;; Interface method bridges
-              (doseq [{:keys [^String field-name ^Method java-method]} methods
-                      :let [mname (.getName java-method)
-                            param-classes (.getParameterTypes java-method)
-                            param-cds (into-array ClassDesc (map desc/of-class param-classes))
-                            ret-cls (.getReturnType java-method)
-                            mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of (desc/of-class ret-cls) param-cds)
-                            invoke-params (into-array ClassDesc (repeat (inc (count param-classes)) ConstantDescs/CD_Object))
-                            invoke-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_Object invoke-params)]]
-                (->> (fn [^CodeBuilder code]
-                       (.getstatic code this-cd field-name desc/cd-ifn)
-                       (.aload code 0)
-                       (loop [slot 1
-                              [pcls & more] param-classes]
-                         (when pcls
-                           (let [tk (TypeKind/from (desc/of-class pcls))]
-                             (emit/load-for-typekind code tk slot)
-                             (emit/box-primitive code tk)
-                             (recur (+ slot (.slotSize tk)) more))))
-                       (.invokeinterface code desc/cd-ifn "invoke" invoke-mtd)
-                       (emit/unbox-and-return code ret-cls))
-                     (.withMethodBody cb mname mtd ClassFile/ACC_PUBLIC)))))))))
+              ))))))
 
 (defmacro defjrecord
   "Defines a true JVM record class with optional interface/protocol implementations."
@@ -182,11 +141,12 @@
             (if (symbol? item)
               (update acc :interfaces conj item)
               (let [[mname params & body] item
+                    mname-str (str mname)
                     idx        (count (:methods acc))
-                    field-name (str "__fn_" (munge (str mname)) "_" idx)
+                    field-name (str "__fn_" (munge mname-str) "_" idx)
                     var-sym    (symbol (str rec-name field-name))]
                 (update acc :methods conj
-                        {:name       (str mname)
+                        {:name       mname-str
                          :params     params
                          :body       body
                          :field-name field-name

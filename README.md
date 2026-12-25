@@ -3,18 +3,29 @@
 ## What
 
 An alternative (but *not* a drop-in replacement) to Clojure's `defrecord`, backed by a native Java record.
+The JVM bytecode is generated on the fly using the native class-file api.
 
+## Why 
+Java records were not around back when Clojure introduced `defrecord`. If they had been, I suspect they would have been
+preferred, simply because they share the same *transparent data carrier* philosophy. Moreover, there are some interop 
+benefits on the table - i.e. several modern Java features depend on native records (via `Class.isRecord`), so being able 
+to define real Java records does have some value. Not to mention that the names match... ;) 
+ 
 ### Features
 
 Long story short, `defjrecord` will produce a Java record implementing the following Clojure interfaces:
 
 - `clojure.lang.ILookup` - enables member-lookup via keywords
 - `clojure.lang.Counted` - enables `count`
-- `clojure.lang.Seqable` - enables `seq`
+- `clojure.lang.Seqable` - enables `seq` - enables `keys`/`vals`
 - `clojure.lang.IPersistentCollection` - enables `cons`/`equiv`
 - `clojure.lang.Associative` - enables `assoc`/`contains?`
 - `clojure.lang.IHashEq` - enables `hash` & stable equality
 - `clojure.lang.IObj` - enables `meta`/`with-meta`
+- `clojure.lang.IRecord` - enables `record?`
+
+It will also define a public/static `.create(IPersistentMap m)` method. 
+Optimised keyword accessors, and cached `_hasheq` are included as well. 
 
 ## How
  
@@ -39,7 +50,7 @@ There is no api really - just a single macro (i.e. `defjrecord`), so I like to r
 ;; Observe the following:
 (let [a (->Item "Widget" 3)              ;; positional ctor
         {:keys [title qty]} a]           ;; destructuring
-    {:record      (record? a)            ;; true
+    {:record?      (record? a)           ;; true
      :java-record? (.isRecord (class a)) ;; true
      :lookup       (:title a)            ;; "Widget"
      :destructured [title qty]           ;; ["Widget" 3] 
@@ -50,7 +61,7 @@ There is no api really - just a single macro (i.e. `defjrecord`), so I like to r
     
     (let [b (assoc a :qty 5)               ;; works as long as the key exists
           {:keys [title qty]} b]
-      {:record      (record? b)            ;; true
+      {:record?      (record? b)           ;; true
        :java-record? (.isRecord (class b)) ;; true
        :lookup       (:title b)            ;; "Widget"
        :destructured [title qty]           ;; ["Widget" 5]
@@ -62,12 +73,12 @@ There is no api really - just a single macro (i.e. `defjrecord`), so I like to r
 
 ## `defjrecord` VS `defrecord`
 
-The main difference is essentially the fact that regular `defrecord` will produce a class implementing `IPersistentMap`, 
-whereas `defjrecord` does NOT. As a result, the following don't work quite the same (or don't work at all).
+The main difference is essentially the fact that standard `defrecord` will produce a class implementing `IPersistentMap`, 
+whereas `defjrecord` will NOT. As a result, the following don't work quite the same (or don't work at all).
 
 ### `assoc`/`conj`
 These will work the same across both constructs, as long as the key being associated already exists. If it doesn't, the Java record (per `defjrecord`) will throw. In other words, Java records have fixed members, and `defjrecord` does **NOT** 
-spill over to a map.
+have an `__extmap` field.
 
 ### `dissoc`
 Since new members cannot be added to a Java record, it follows that existing members cannot be removed either. 
