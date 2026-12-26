@@ -185,10 +185,11 @@
           {:interfaces []
            :methods []}
           specs)
-        resolved-ifaces  (keep
-                           #(when-not (contains? object-tags %)
-                              (res/iface-or-proto %))
-                           interfaces)
+        resolved-ifaces  (into []
+                               (keep
+                                 #(when-not (contains? object-tags %)
+                                    (res/iface-or-proto %)))
+                               interfaces)
         resolved-methods (map (fn [{:keys [name params field-name ns-str var-name]}]
                                 (let [arity (unchecked-dec (count params))]
                                   {:name       name
@@ -219,15 +220,16 @@
                :let [this-sym     (with-meta (first params) {:tag fqcn-sym})
                      typed-params (into [this-sym] (rest params))
                      param-set    (set (map name params))
-                     field-binds  (mapcat (fn [f]
-                                            (when-not (contains? param-set (name f))
-                                              (let [tag     (:tag (meta f))
-                                                    clean-f (with-meta f nil)
-                                                    bound-f (if (primitive-tags tag)
-                                                              clean-f
-                                                              (with-meta clean-f {:tag tag}))]
-                                                [bound-f `(. ~this-sym ~clean-f)])))
-                                          fields)]]
+                     field-binds  (mapcat
+                                    (fn [f]
+                                      (when-not (contains? param-set (name f))
+                                        (let [tag     (:tag (meta f))
+                                              clean-f (with-meta f nil)
+                                              bound-f (if (primitive-tags tag)
+                                                        clean-f
+                                                        (with-meta clean-f {:tag tag}))]
+                                          [bound-f `(. ~this-sym ~clean-f)])))
+                                    fields)]]
            `(def ~(with-meta var-sym {:private true})
               (fn ~typed-params
                 (let [~@field-binds]
