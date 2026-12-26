@@ -159,18 +159,12 @@
            ;; then store it into the record's private static final IFn field
            (let [rt-var-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
                               desc/cd-var
-                              (into-array ClassDesc [ConstantDescs/CD_String ConstantDescs/CD_String]))
-                 var-get-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                               ConstantDescs/CD_Object (make-array ClassDesc 0))]
+                              (into-array ClassDesc [ConstantDescs/CD_String ConstantDescs/CD_String]))]
              (doseq [{:keys [^String field-name ^String ns-str ^String var-name]} methods]
                (.loadConstant code ns-str)
                (.loadConstant code var-name)
                (.invokestatic code desc/cd-rt "var" rt-var-mtd)
-               (.putstatic code this-cd field-name desc/cd-var) ;; <-- field type is Var, not IFn
-               ;(.invokevirtual code desc/cd-var "get" var-get-mtd)
-               ;(.checkcast code desc/cd-ifn)
-               ;(.putstatic code this-cd field-name desc/cd-ifn)
-               ))
+               (.putstatic code this-cd field-name desc/cd-var)))
            (.return_ code)))
        (.withMethodBody cb ConstantDescs/CLASS_INIT_NAME
                         (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_void (make-array ClassDesc 0))
@@ -241,7 +235,6 @@
 
 (defn ilookup-methods
   ^ClassBuilder [^ClassBuilder cb ^ClassDesc this-cd comp-list]
-
   (let [val-at-1 (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
                    ConstantDescs/CD_Object (into-array ClassDesc [ConstantDescs/CD_Object]))
         val-at-2 (^[ClassDesc ClassDesc/1] MethodTypeDesc/of

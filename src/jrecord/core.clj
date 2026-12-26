@@ -1,6 +1,7 @@
 (ns jrecord.core
   (:require [clojure.string :as str]
             [jrecord.descriptors :as desc]
+            [jrecord.flags :as flags]
             [jrecord.resolve :as res]
             [jrecord.emit :as emit])
   (:import [clojure.lang DynamicClassLoader IPersistentMap PersistentArrayMap RT]
@@ -15,6 +16,7 @@
 
 (defonce ^:dynamic ^ClassFile *default-classfile* (ClassFile/of))
 
+(defonce object-tags #{'Object 'java.lang.Object})
 (defonce ^:private primitive-tags
   #{'long 'double 'int 'float 'boolean 'byte 'short 'char
     Long/TYPE Double/TYPE Integer/TYPE Float/TYPE
@@ -57,17 +59,29 @@
         (recur more))))
   (.write w "}"))
 
+(defonce clj-ifaces
+  [desc/cd-irecord
+   desc/cd-associative
+   desc/cd-counted
+   desc/cd-seqable
+   desc/cd-iobj
+   desc/cd-ihasheq])
+
+(defonce ^AccessFlag/1 PUBLIC-FINAL (into-array AccessFlag [AccessFlag/PUBLIC AccessFlag/FINAL]))
+
 (defn build-record-bytes
   "Generates JVM bytecode for a Java record implementing optional interfaces."
   ^bytes [^String fqcn components interfaces methods]
   (let [this-cd (ClassDesc/of fqcn)
-        comp-list (mapv (fn [{:keys [name cls]}]
-                          (let [cd (desc/of-class cls)]
-                            {:name name
-                             :cls  cls
-                             :cd   cd
-                             :tk   (TypeKind/from cd)}))
-                        components)
+        comp-list (map
+                    (fn [{:keys [^String name cls]}]
+                      (let [cd (desc/of-class cls)]
+                        {:name name
+                         :cls  cls
+                         :cd   cd
+                         :tk   (TypeKind/from cd)
+                         :info (RecordComponentInfo/of name cd (List/of))}))
+                    components)
         names-str (str/join \; (map :name comp-list))
         getter-handles (into-array ConstantDesc
                                    (map (fn [{:keys [name cd]}]
@@ -75,25 +89,20 @@
                                             DirectMethodHandleDesc$Kind/GETTER
                                             this-cd name cd))
                                         comp-list))
-        bsm-args (into-array ConstantDesc (concat [this-cd names-str] getter-handles))]
+        bsm-args (into-array ConstantDesc (into [this-cd names-str] getter-handles))]
     (->> (fn [^ClassBuilder cb]
-           (let [^AccessFlag/1 flags (into-array AccessFlag [AccessFlag/PUBLIC AccessFlag/FINAL])
-                 all-ifaces (into [desc/cd-irecord
-                                   desc/cd-associative
-                                   desc/cd-counted
-                                   desc/cd-seqable
-                                   desc/cd-iobj
-                                   desc/cd-ihasheq]
-                                  (map desc/of-class interfaces))
+           (let [^AccessFlag/1 access-flags PUBLIC-FINAL
+                 all-ifaces (into clj-ifaces (map desc/of-class) interfaces)
+                 comp-cds (mapv :cd comp-list)
                  ctor-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
                             ConstantDescs/CD_void
-                            (into-array ClassDesc (map :cd comp-list)))
+                            (into-array ClassDesc comp-cds))
                  full-ctor-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
                                  ConstantDescs/CD_void
-                                 (into-array ClassDesc (conj (mapv :cd comp-list) desc/cd-ipmap)))]
+                                 (into-array ClassDesc (conj comp-cds desc/cd-ipmap)))]
              (-> cb
                  ;; Class header + interfaces
-                 (.withFlags flags)
+                 (.withFlags access-flags)
                  (.withSuperclass desc/cd-record)
                  (.withInterfaceSymbols ^List all-ifaces)
                  ;; Hidden __meta field (NOT added to RecordAttribute or bsm-args!)
@@ -102,10 +111,7 @@
                  ;; RecordAttribute
                  (.with
                    ^ClassElement
-                   (RecordAttribute/of
-                     ^List (mapv (fn [{:keys [name ^ClassDesc cd]}]
-                                   (RecordComponentInfo/of ^String name cd (List/of)))
-                                 comp-list)))
+                   (RecordAttribute/of ^List (mapv :info comp-list)))
                  ;; All the component fields and their accessors
                  (emit/with-component-fields this-cd comp-list)
                  (emit/with-methods this-cd methods)
@@ -124,7 +130,7 @@
                  (emit/create-method this-cd comp-list full-ctor-mtd))
 
              ;; Object methods (equals, hashCode, toString)
-             (let [overridden (into #{} (map :name) methods)]
+             (let [overridden (set (map :name methods))]
                (when-not (contains? overridden "equals")
                  (emit/object-method cb this-cd "equals"
                                      (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
@@ -153,10 +159,11 @@
         pos-ctor   (symbol (str "->" rec-name))
         map-ctor   (symbol (str "map->" rec-name))
         ;; Notice :tag is resolved directly at macroexpansion time (no 'quote wrapper needed)
-        comp-specs (mapv (fn [f]
-                           {:name (munge (str f))
-                            :kw   (str f)
-                            :cls  (res/type-class (:tag (meta f) 'Object))})
+        comp-specs (map
+                     (fn [f]
+                       {:name (munge (str f))
+                        :kw   (str f)
+                        :cls  (res/type-class (:tag (meta f) 'Object))})
                          fields)
 
         {:keys [interfaces methods]}
@@ -180,18 +187,19 @@
           {:interfaces []
            :methods []}
           specs)
-        interfaces       (vec (remove #{'Object 'java.lang.Object} interfaces))
-        resolved-ifaces  (mapv res/iface-or-proto interfaces)
-        resolved-methods (mapv (fn [{:keys [name params field-name ns-str var-name]}]
-                                 (let [m {:name       name
-                                          :arity      (dec (count params))
-                                          :field-name field-name
-                                          :ns-str     ns-str
-                                          :var-name   var-name}]
-                                   (assoc m :java-method
-                                            (find-iface-method resolved-ifaces name (:arity m)))))
-                               methods)
-
+        resolved-ifaces  (keep
+                           #(when-not (contains? object-tags %)
+                              (res/iface-or-proto %))
+                           interfaces)
+        resolved-methods (map (fn [{:keys [name params field-name ns-str var-name]}]
+                                (let [arity (unchecked-dec (count params))]
+                                  {:name       name
+                                   :arity      arity
+                                   :field-name field-name
+                                   :ns-str     ns-str
+                                   :var-name   var-name
+                                   :java-method (find-iface-method resolved-ifaces name arity)}))
+                              methods)
         ;; Generate bytecode & define the class at macro-expansion time
         bytecode         (build-record-bytes fqcn comp-specs resolved-ifaces resolved-methods)
         internal-name    (str/replace fqcn "." "/")
