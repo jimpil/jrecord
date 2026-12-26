@@ -234,10 +234,8 @@
 
 (defn ilookup-methods
   ^ClassBuilder [^ClassBuilder cb ^ClassDesc this-cd comp-list]
-  (let [val-at-1 (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                   ConstantDescs/CD_Object desc/objects1)
-        val-at-2 (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                   ConstantDescs/CD_Object desc/objects2)]
+  (let [val-at-1 (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_Object desc/objects1)
+        val-at-2 (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_Object desc/objects2)]
     (-> cb
         ;; Object valAt(Object key) -> this.valAt(key, null)
         (.withMethodBody
