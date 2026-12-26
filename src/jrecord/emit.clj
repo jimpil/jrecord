@@ -481,7 +481,7 @@
 
               ;; 5. Compare every field using clojure.lang.Util.equiv(a, b)
               (.labelBinding code compare-fields)
-              (doseq [{:keys [name cd tk]} comp-list] ;; assuming `desc` is ClassDesc for each field
+              (doseq [{:keys [name cd tk]} comp-list]
                 (.aload code 0)
                 (.getfield code this-cd name cd)
                 (autobox code tk)

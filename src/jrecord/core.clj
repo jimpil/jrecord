@@ -3,15 +3,22 @@
             [jrecord.descriptors :as desc]
             [jrecord.resolve :as res]
             [jrecord.emit :as emit])
-  (:import [clojure.lang DynamicClassLoader RT]
-           [java.lang.classfile ClassBuilder ClassElement ClassFile CodeBuilder TypeKind]
+  (:import [clojure.lang DynamicClassLoader IPersistentMap PersistentArrayMap RT]
+           [java.io Writer]
+           [java.lang.classfile ClassBuilder ClassElement ClassFile TypeKind]
            [java.lang.classfile.attribute RecordAttribute RecordComponentInfo]
-           [java.lang.constant ClassDesc ConstantDesc ConstantDescs DirectMethodHandleDesc
-                               DirectMethodHandleDesc$Kind DynamicCallSiteDesc MethodHandleDesc MethodTypeDesc]
+           [java.lang.constant ClassDesc ConstantDesc ConstantDescs DirectMethodHandleDesc$Kind MethodHandleDesc MethodTypeDesc]
            [java.lang.reflect AccessFlag Method Modifier]
-           [java.util List]))
+           [java.util List Map$Entry]))
 
 (set! *warn-on-reflection* true)
+
+(defonce ^:dynamic ^ClassFile *default-classfile* (ClassFile/of))
+
+(defonce ^:private primitive-tags
+  #{'long 'double 'int 'float 'boolean 'byte 'short 'char
+    Long/TYPE Double/TYPE Integer/TYPE Float/TYPE
+    Boolean/TYPE Byte/TYPE Short/TYPE Character/TYPE})
 
 (defn find-iface-method
   "Finds the matching Method on the declared interfaces/protocols (or Object) by name and parameter count."
@@ -27,8 +34,28 @@
                       m)]
     (or (first matches)
         (throw (ex-info (str "No matching interface/protocol/Object method found for " mname
-                             " (munged: " munged-name ") with " arg-count " args")
-                        {:method mname :munged munged-name :arity arg-count :interfaces interfaces})))))
+                              " with " arg-count " args")
+                        {:method mname
+                         :munged munged-name
+                         :arity arg-count
+                         :interfaces interfaces})))))
+
+(defn print-jrecord
+  "Prints a jrecord instance in #ns.Record{:k v} format w/o allocating an intermediate map."
+  [rec ^Writer w print-fn]
+  (.write w "#")
+  (.write w (.getName (class rec)))
+  (.write w "{")
+  (when-some [s (seq rec)]
+    (loop [entries s]
+      (let [^Map$Entry e (first entries)]
+        (print-fn (.getKey e) w)
+        (.write w " ")
+        (print-fn (.getValue e) w))
+      (when-some [more (next entries)]
+        (.write w ", ")
+        (recur more))))
+  (.write w "}"))
 
 (defn build-record-bytes
   "Generates JVM bytecode for a Java record implementing optional interfaces."
@@ -41,7 +68,7 @@
                              :cd   cd
                              :tk   (TypeKind/from cd)}))
                         components)
-        names-str (str/join ";" (map :name comp-list))
+        names-str (str/join \; (map :name comp-list))
         getter-handles (into-array ConstantDesc
                                    (map (fn [{:keys [name cd]}]
                                           (MethodHandleDesc/ofField
@@ -49,75 +76,71 @@
                                             this-cd name cd))
                                         comp-list))
         bsm-args (into-array ConstantDesc (concat [this-cd names-str] getter-handles))]
-    (-> (ClassFile/of)
-        (.build
-          this-cd
-          (fn [^ClassBuilder cb]
-            (let [^AccessFlag/1 flags (into-array AccessFlag [AccessFlag/PUBLIC AccessFlag/FINAL])
-                  all-ifaces (into [desc/cd-irecord
-                                    desc/cd-associative
-                                    desc/cd-counted
-                                    desc/cd-seqable
-                                    desc/cd-iobj
-                                    desc/cd-ihasheq]
-                                   (map desc/of-class interfaces))
-                  ctor-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                             ConstantDescs/CD_void
-                             (into-array ClassDesc (map :cd comp-list)))
-                  full-ctor-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                  ConstantDescs/CD_void
-                                  (into-array ClassDesc (conj (mapv :cd comp-list) desc/cd-ipmap)))]
-              (-> cb
-                  ;; Class header + interfaces
-                  (.withFlags flags)
-                  (.withSuperclass desc/cd-record)
-                  (.withInterfaceSymbols ^List all-ifaces)
-                  ;; Hidden __meta field (NOT added to RecordAttribute or bsm-args!)
-                  (.withField "__meta" desc/cd-ipmap (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_FINAL))
-                  (.withField "_hasheq" ConstantDescs/CD_int ClassFile/ACC_PRIVATE)
-                  ;; RecordAttribute
-                  (.with
-                    ^ClassElement
-                    (RecordAttribute/of
-                      ^List (mapv (fn [{:keys [name ^ClassDesc cd]}]
-                                    (RecordComponentInfo/of ^String name cd (List/of)))
-                                  comp-list)))
-                  ;; All the component fields and their accessors
-                  (emit/with-component-fields this-cd comp-list)
-                  (emit/with-methods this-cd methods)
-                  ;; Static initializer <clinit>
-                  (emit/clinit this-cd comp-list methods)
-                  ;; Full constructor: (comp0, ..., compN, IPersistentMap __meta)
-                  (emit/full-ctor this-cd comp-list full-ctor-mtd)
-                  ;; Canonical constructor: (comp0, ..., compN) -> delegates to full constructor with null __meta
-                  (emit/canon-ctor this-cd comp-list ctor-mtd full-ctor-mtd)
-                  ;; Clojure-related methods
-                  (emit/ilookup-methods this-cd comp-list)
-                  (emit/counted-and-seqable-methods this-cd comp-list)
-                  (emit/associative-methods this-cd comp-list full-ctor-mtd)
-                  (emit/hasheq-method this-cd comp-list)
-                  (emit/iobj-methods this-cd comp-list full-ctor-mtd)
-                  (emit/create-method this-cd comp-list full-ctor-mtd)
-                  )
+    (->> (fn [^ClassBuilder cb]
+           (let [^AccessFlag/1 flags (into-array AccessFlag [AccessFlag/PUBLIC AccessFlag/FINAL])
+                 all-ifaces (into [desc/cd-irecord
+                                   desc/cd-associative
+                                   desc/cd-counted
+                                   desc/cd-seqable
+                                   desc/cd-iobj
+                                   desc/cd-ihasheq]
+                                  (map desc/of-class interfaces))
+                 ctor-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
+                            ConstantDescs/CD_void
+                            (into-array ClassDesc (map :cd comp-list)))
+                 full-ctor-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
+                                 ConstantDescs/CD_void
+                                 (into-array ClassDesc (conj (mapv :cd comp-list) desc/cd-ipmap)))]
+             (-> cb
+                 ;; Class header + interfaces
+                 (.withFlags flags)
+                 (.withSuperclass desc/cd-record)
+                 (.withInterfaceSymbols ^List all-ifaces)
+                 ;; Hidden __meta field (NOT added to RecordAttribute or bsm-args!)
+                 (.withField "__meta" desc/cd-ipmap (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_FINAL))
+                 (.withField "_hasheq" ConstantDescs/CD_int ClassFile/ACC_PRIVATE)
+                 ;; RecordAttribute
+                 (.with
+                   ^ClassElement
+                   (RecordAttribute/of
+                     ^List (mapv (fn [{:keys [name ^ClassDesc cd]}]
+                                   (RecordComponentInfo/of ^String name cd (List/of)))
+                                 comp-list)))
+                 ;; All the component fields and their accessors
+                 (emit/with-component-fields this-cd comp-list)
+                 (emit/with-methods this-cd methods)
+                 ;; Static initializer <clinit>
+                 (emit/clinit this-cd comp-list methods)
+                 ;; Full constructor: (comp0, ..., compN, IPersistentMap __meta)
+                 (emit/full-ctor this-cd comp-list full-ctor-mtd)
+                 ;; Canonical constructor: (comp0, ..., compN) -> delegates to full constructor with null __meta
+                 (emit/canon-ctor this-cd comp-list ctor-mtd full-ctor-mtd)
+                 ;; Clojure-related methods
+                 (emit/ilookup-methods this-cd comp-list)
+                 (emit/counted-and-seqable-methods this-cd comp-list)
+                 (emit/associative-methods this-cd comp-list full-ctor-mtd)
+                 (emit/hasheq-method this-cd comp-list)
+                 (emit/iobj-methods this-cd comp-list full-ctor-mtd)
+                 (emit/create-method this-cd comp-list full-ctor-mtd))
 
-              ;; Object methods (equals, hashCode, toString)
-              (let [overridden (into #{} (map :name) methods)]
-                (when-not (contains? overridden "equals")
-                  (emit/object-method cb this-cd "equals"
-                                      (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                        ConstantDescs/CD_boolean (into-array ClassDesc [ConstantDescs/CD_Object]))
-                                      bsm-args))
-                (when-not (contains? overridden "hashCode")
-                  (emit/object-method cb this-cd "hashCode"
-                                      (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                        ConstantDescs/CD_int (make-array ClassDesc 0))
-                                      bsm-args))
-                (when-not (contains? overridden "toString")
-                  (emit/object-method cb this-cd "toString"
-                                      (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                        ConstantDescs/CD_String (make-array ClassDesc 0))
-                                      bsm-args)))
-              ))))))
+             ;; Object methods (equals, hashCode, toString)
+             (let [overridden (into #{} (map :name) methods)]
+               (when-not (contains? overridden "equals")
+                 (emit/object-method cb this-cd "equals"
+                                     (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
+                                       ConstantDescs/CD_boolean (into-array ClassDesc [ConstantDescs/CD_Object]))
+                                     bsm-args))
+               (when-not (contains? overridden "hashCode")
+                 (emit/object-method cb this-cd "hashCode"
+                                     (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
+                                       ConstantDescs/CD_int (make-array ClassDesc 0))
+                                     bsm-args))
+               (when-not (contains? overridden "toString")
+                 (emit/object-method cb this-cd "toString"
+                                     (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
+                                       ConstantDescs/CD_String (make-array ClassDesc 0))
+                                     bsm-args)))))
+         (.build *default-classfile* this-cd))))
 
 (defmacro defjrecord
   "Defines a true JVM record class with optional interface/protocol implementations."
@@ -129,7 +152,6 @@
         fqcn-sym   (symbol fqcn)
         pos-ctor   (symbol (str "->" rec-name))
         map-ctor   (symbol (str "map->" rec-name))
-        field-kws  (mapv keyword fields)
         comp-specs (mapv (fn [f]
                            {:name (munge (str f))
                             :kw   (str f)
@@ -158,7 +180,7 @@
           specs)
         interfaces (vec (remove #{'Object 'java.lang.Object} interfaces))]
     `(do
-       ;; 1. Generate bytecode, write .class if AOT-compiling, and define class in DynamicClassLoader
+       ;; Generate bytecode, write .class if AOT-compiling, and define class in DynamicClassLoader
        (let [resolved-comps#   (mapv (fn [c#] {:name (:name c#)
                                                :cls  (res/type-class (:tag c#))})
                                      ~comp-specs)
@@ -193,33 +215,30 @@
        ;; Forward-declare positional and map constructors so inline method bodies can call them
        (declare ~pos-ctor ~map-ctor)
 
-       ;; Emit top-level private Vars for each interface/protocol method (compiled normally during AOT)
+       ;; Top-level private Vars for each interface/protocol method (compiled normally during AOT)
        ~@(for [{:keys [params body var-sym]} methods
                :let [this-sym     (with-meta (first params) {:tag fqcn-sym})
                      typed-params (into [this-sym] (rest params))
                      param-set    (set (map name params))
                      field-binds  (mapcat (fn [f]
                                             (when-not (contains? param-set (name f))
-                                              (let [clean-f (with-meta f nil)]
-                                                [clean-f `(. ~this-sym ~clean-f)])))
+                                              (let [tag     (:tag (meta f))
+                                                    clean-f (with-meta f nil)
+                                                    bound-f (if (primitive-tags tag)
+                                                              clean-f
+                                                              (with-meta clean-f {:tag tag}))]
+                                                [bound-f `(. ~this-sym ~clean-f)])))
                                           fields)]]
            `(def ~(with-meta var-sym {:private true})
               (fn ~typed-params
                 (let [~@field-binds]
                   ~@body))))
 
-
-       ;; 4. Emit positional and map constructors
+       ;; Positional and map constructors
        (defn ~(with-meta pos-ctor {:tag rec-name}) [~@fields] (new ~fqcn-sym ~@fields))
-       (defn ~(with-meta map-ctor {:tag rec-name}) [~'m] (new ~fqcn-sym ~@(map (fn [kw] `(~kw ~'m)) field-kws)))
-
-       (defmethod clojure.core/print-method ~fqcn-sym [~'rec  ~(with-meta 'w {:tag 'java.io.Writer})]
-         (.write ~'w ~(str "#" fqcn))
-         (clojure.core/print-method (into {} ~'rec) ~'w))
-
-       (defmethod clojure.core/print-dup ~fqcn-sym [~'rec ~(with-meta 'w {:tag 'java.io.Writer})]
-         (.write ~'w ~(str "#" fqcn))
-         (clojure.core/print-dup (into {} ~'rec) ~'w))
+       (defn ~(with-meta map-ctor {:tag rec-name}) [~'m]
+         ;; delegate to .create(m)
+         (. ~fqcn-sym create (if (instance? IPersistentMap ~'m) ~'m (PersistentArrayMap/create ~'m))))
 
        ~fqcn-sym)))
 
