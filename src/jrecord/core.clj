@@ -152,11 +152,13 @@
         fqcn-sym   (symbol fqcn)
         pos-ctor   (symbol (str "->" rec-name))
         map-ctor   (symbol (str "map->" rec-name))
+        ;; Notice :tag is resolved directly at macroexpansion time (no 'quote wrapper needed)
         comp-specs (mapv (fn [f]
                            {:name (munge (str f))
                             :kw   (str f)
-                            :tag  (list 'quote (:tag (meta f) 'Object))})
+                            :cls  (res/type-class (:tag (meta f) 'Object))})
                          fields)
+
         {:keys [interfaces methods]}
         (reduce
           (fn [acc item]
@@ -178,39 +180,30 @@
           {:interfaces []
            :methods []}
           specs)
-        interfaces (vec (remove #{'Object 'java.lang.Object} interfaces))]
+        interfaces       (vec (remove #{'Object 'java.lang.Object} interfaces))
+        resolved-ifaces  (mapv res/iface-or-proto interfaces)
+        resolved-methods (mapv (fn [{:keys [name params field-name ns-str var-name]}]
+                                 (let [m {:name       name
+                                          :arity      (dec (count params))
+                                          :field-name field-name
+                                          :ns-str     ns-str
+                                          :var-name   var-name}]
+                                   (assoc m :java-method
+                                            (find-iface-method resolved-ifaces name (:arity m)))))
+                               methods)
+
+        ;; Generate bytecode & define the class at macro-expansion time
+        bytecode         (build-record-bytes fqcn comp-specs resolved-ifaces resolved-methods)
+        internal-name    (str/replace fqcn "." "/")
+        ^DynamicClassLoader cl (RT/makeClassLoader)]
+    (when *compile-files*
+      (Compiler/writeClassFile internal-name bytecode))
+    (.defineClass cl fqcn bytecode nil)
+
+    ;; Now that the class is registered in DynamicClassLoader's cache, emit the Clojure forms
     `(do
-       ;; Generate bytecode, write .class if AOT-compiling, and define class in DynamicClassLoader
-       (let [resolved-comps#   (mapv (fn [c#] {:name (:name c#)
-                                               :cls  (res/type-class (:tag c#))})
-                                     ~comp-specs)
-             resolved-ifaces#  (mapv res/iface-or-proto '~interfaces)
-             method-specs#     ~(mapv
-                                  (fn [{:keys [name params field-name ns-str var-name]}]
-                                    {:name       name
-                                     :arity      (dec (count params))
-                                     :field-name field-name
-                                     :ns-str     ns-str
-                                     :var-name   var-name})
-                                  methods)
-             resolved-methods# (mapv
-                                 (fn [m#]
-                                   (->> (find-iface-method resolved-ifaces# (:name m#) (:arity m#))
-                                        (assoc m# :java-method)))
-                                 method-specs#)
-             bytecode#         (build-record-bytes ~fqcn resolved-comps# resolved-ifaces# resolved-methods#)
-             internal-name#    ~(str/replace fqcn "." "/")
-             base-cl#          (RT/baseLoader)
-             ^DynamicClassLoader cl# (if (instance? DynamicClassLoader base-cl#)
-                                       base-cl#
-                                       (DynamicClassLoader. base-cl#))]
-         (when *compile-files*
-           (Compiler/writeClassFile internal-name# bytecode#))
-
-         (.defineClass cl# ~fqcn bytecode# nil))
-
        ;; Import the newly defined record class so method bodies & constructors can type-hint it
-       (import (quote ~fqcn-sym))
+       (import '~fqcn-sym)
 
        ;; Forward-declare positional and map constructors so inline method bodies can call them
        (declare ~pos-ctor ~map-ctor)
@@ -235,9 +228,9 @@
                   ~@body))))
 
        ;; Positional and map constructors
-       (defn ~(with-meta pos-ctor {:tag rec-name}) [~@fields] (new ~fqcn-sym ~@fields))
+       (defn ~(with-meta pos-ctor {:tag rec-name}) [~@fields]
+         (new ~fqcn-sym ~@fields))
        (defn ~(with-meta map-ctor {:tag rec-name}) [~'m]
-         ;; delegate to .create(m)
          (. ~fqcn-sym create (if (instance? IPersistentMap ~'m) ~'m (PersistentArrayMap/create ~'m))))
 
        ~fqcn-sym)))
@@ -253,7 +246,7 @@
     Object
     (toString [this] (str title "(" qty ")")))
 
-  (let [a (->Item "Widget" 3)
+  (let [a (map->Item {:title "Widget" :qty 3})
         b (assoc a :qty 5)
         {:keys [title qty]} b]
     {:is-record?   (record? b)
