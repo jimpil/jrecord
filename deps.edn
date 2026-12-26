@@ -1,3 +1,8 @@
 {:paths ["src"]
  :deps {org.clojure/clojure {:mvn/version "1.12.7"}}
- :aliases {:dev {:extra-paths ["test"]}}}
+ :aliases {:dev {:extra-paths ["test"]}
+           :test {:extra-paths ["test"]
+                  :extra-deps {com.github.jimpil/fudje
+                               {:git/url "https://github.com/jimpil/fudje"
+                                :git/sha "a408fbf6865abf872f21fe7cfc322c1c3877b676"}}
+                  :main-opts ["-m" "fudje.runner"]}}}
