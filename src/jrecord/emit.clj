@@ -5,6 +5,7 @@
            [java.lang.reflect Method]))
 
 (set! *warn-on-reflection* true)
+(set! *unchecked-math* :warn-on-boxed)
 
 (defn return-for-typekind
   [^CodeBuilder code ^TypeKind tk]
@@ -54,28 +55,28 @@
     (case (.name tk)
       "BYTE"    (do (.checkcast code (ClassDesc/of "java.lang.Number"))
                     (.invokevirtual code (ClassDesc/of "java.lang.Number") "byteValue"
-                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_byte (make-array ClassDesc 0))))
+                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_byte desc/objects0)))
       "SHORT"   (do (.checkcast code (ClassDesc/of "java.lang.Number"))
                     (.invokevirtual code (ClassDesc/of "java.lang.Number") "shortValue"
-                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_short (make-array ClassDesc 0))))
+                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_short desc/objects0)))
       "INT"     (do (.checkcast code (ClassDesc/of "java.lang.Number"))
                     (.invokevirtual code (ClassDesc/of "java.lang.Number") "intValue"
-                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_int (make-array ClassDesc 0))))
+                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_int desc/objects0)))
       "LONG"    (do (.checkcast code (ClassDesc/of "java.lang.Number"))
                     (.invokevirtual code (ClassDesc/of "java.lang.Number") "longValue"
-                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_long (make-array ClassDesc 0))))
+                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_long desc/objects0)))
       "FLOAT"   (do (.checkcast code (ClassDesc/of "java.lang.Number"))
                     (.invokevirtual code (ClassDesc/of "java.lang.Number") "floatValue"
-                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_float (make-array ClassDesc 0))))
+                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_float desc/objects0)))
       "DOUBLE"  (do (.checkcast code (ClassDesc/of "java.lang.Number"))
                     (.invokevirtual code (ClassDesc/of "java.lang.Number") "doubleValue"
-                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_double (make-array ClassDesc 0))))
+                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_double desc/objects0)))
       "BOOLEAN" (do (.checkcast code (ClassDesc/of "java.lang.Boolean"))
                     (.invokevirtual code (ClassDesc/of "java.lang.Boolean") "booleanValue"
-                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_boolean (make-array ClassDesc 0))))
+                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_boolean desc/objects0)))
       "CHAR"    (do (.checkcast code (ClassDesc/of "java.lang.Character"))
                     (.invokevirtual code (ClassDesc/of "java.lang.Character") "charValue"
-                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_char (make-array ClassDesc 0))))
+                                    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_char desc/objects0)))
       (when (not= target-cls Object)
         (.checkcast code cl-desc)))))
 
@@ -94,7 +95,7 @@
         priv-static-final (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_STATIC ClassFile/ACC_FINAL)]
     (reduce
       (fn [^ClassBuilder cb {:keys [^String name ^ClassDesc cd ^TypeKind tk]}]
-        (let [acc-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of cd (make-array ClassDesc 0))]
+        (let [acc-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of cd desc/objects0)]
           (-> cb
               ;; Record component backing fields
               (.withField name cd priv-final)
@@ -119,7 +120,7 @@
               param-cds (into-array ClassDesc (map desc/of-class param-classes))
               ret-cls (.getReturnType java-method)
               mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of (desc/of-class ret-cls) param-cds)
-              invoke-params (into-array ClassDesc (repeat (inc (count param-classes)) ConstantDescs/CD_Object))
+              invoke-params (into-array ClassDesc (repeat (unchecked-inc (count param-classes)) ConstantDescs/CD_Object))
               invoke-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_Object invoke-params)]
           (-> cb
             ;; Static IFn backing fields for interface methods
@@ -130,7 +131,7 @@
               (fn [^CodeBuilder code]
                 (.getstatic code this-cd field-name desc/cd-var)
                 (.invokevirtual code desc/cd-var "fn"
-                                (^[ClassDesc ClassDesc/1] MethodTypeDesc/of desc/cd-ifn (make-array ClassDesc 0)))
+                                (^[ClassDesc ClassDesc/1] MethodTypeDesc/of desc/cd-ifn desc/objects0))
                 (.aload code 0)
                 (loop [slot (int 1)
                        [pcls & more] param-classes]
@@ -154,9 +155,7 @@
              (.loadConstant code name)
              (.invokestatic code desc/cd-keyword "intern" intern-mtd)
              (.putstatic code this-cd (str "__kw_" name) desc/cd-keyword))
-
-           ;; look up each Var via clojure.lang.RT/var and dereference it,
-           ;; then store it into the record's private static final IFn field
+           
            (let [rt-var-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
                               desc/cd-var
                               (into-array ClassDesc [ConstantDescs/CD_String ConstantDescs/CD_String]))]
@@ -167,7 +166,7 @@
                (.putstatic code this-cd field-name desc/cd-var)))
            (.return_ code)))
        (.withMethodBody cb ConstantDescs/CLASS_INIT_NAME
-                        (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_void (make-array ClassDesc 0))
+                        (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_void desc/objects0)
                         ClassFile/ACC_STATIC)))
 
 (defn full-ctor
@@ -176,15 +175,15 @@
          (.aload code 0)
          (.invokespecial code desc/cd-record ConstantDescs/INIT_NAME
                          (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                           ConstantDescs/CD_void (make-array ClassDesc 0)))
-         (let [meta-slot (loop [slot 1
+                           ConstantDescs/CD_void desc/objects0))
+         (let [meta-slot (loop [slot (int 1)
                                 [comp & more] comp-list]
                            (if comp
                              (let [{:keys [^String name ^ClassDesc cd ^TypeKind tk]} comp]
                                (.aload code 0)
                                (load-for-typekind code tk slot)
                                (.putfield code this-cd name cd)
-                               (recur (+ slot (.slotSize tk)) more))
+                               (recur (unchecked-add-int slot (.slotSize tk)) more))
                              slot))]
            (.aload code 0)
            (.aload code meta-slot)
@@ -196,12 +195,12 @@
   [^ClassBuilder cb ^ClassDesc this-cd comp-list ^MethodTypeDesc mtd-ctor ^MethodTypeDesc mtd-full-ctor]
   (->> (fn [^CodeBuilder code]
          (.aload code 0)
-         (loop [slot 1
+         (loop [slot (int 1)
                 [comp & more] comp-list]
            (when comp
              (let [{:keys [^TypeKind tk]} comp]
                (load-for-typekind code tk slot)
-               (recur (+ slot (.slotSize tk)) more))))
+               (recur (unchecked-add-int slot (.slotSize tk)) more))))
          (.aconst_null code)
          (.invokespecial code this-cd ConstantDescs/INIT_NAME mtd-full-ctor)
          (.return_ code))
@@ -216,7 +215,7 @@
            (do
              (.invokevirtual code this-cd "hasheq"
                              (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                               ConstantDescs/CD_int (make-array ClassDesc 0)))
+                               ConstantDescs/CD_int desc/objects0))
              (.ireturn code))
 
            "equals"
@@ -224,7 +223,7 @@
              (.aload code 1) ;; push `obj` onto the stack
              (.invokevirtual code this-cd "equiv"
                              (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                               ConstantDescs/CD_boolean (into-array ClassDesc [ConstantDescs/CD_Object])))
+                               ConstantDescs/CD_boolean desc/objects1))
              (.ireturn code))
 
            "toString"
@@ -236,9 +235,9 @@
 (defn ilookup-methods
   ^ClassBuilder [^ClassBuilder cb ^ClassDesc this-cd comp-list]
   (let [val-at-1 (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                   ConstantDescs/CD_Object (into-array ClassDesc [ConstantDescs/CD_Object]))
+                   ConstantDescs/CD_Object desc/objects1)
         val-at-2 (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                   ConstantDescs/CD_Object (into-array ClassDesc [ConstantDescs/CD_Object ConstantDescs/CD_Object]))]
+                   ConstantDescs/CD_Object desc/objects2)]
     (-> cb
         ;; Object valAt(Object key) -> this.valAt(key, null)
         (.withMethodBody
@@ -269,13 +268,13 @@
 (defn associative-methods
   [^ClassBuilder cb ^ClassDesc this-cd comp-list ^MethodTypeDesc full-ctor-mtd]
   (let [contains-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                       ConstantDescs/CD_boolean (into-array ClassDesc [ConstantDescs/CD_Object]))
+                       ConstantDescs/CD_boolean desc/objects1)
         entry-mtd    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                       desc/cd-imape (into-array ClassDesc [ConstantDescs/CD_Object]))
+                       desc/cd-imape desc/objects1)
         assoc-mtd    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                       desc/cd-associative (into-array ClassDesc [ConstantDescs/CD_Object ConstantDescs/CD_Object]))
+                       desc/cd-associative desc/objects2)
         mape-of-mtd  (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                       desc/cd-mape (into-array ClassDesc [ConstantDescs/CD_Object ConstantDescs/CD_Object]))]
+                       desc/cd-mape desc/objects2)]
     (-> cb
         ;;  boolean containsKey(Object key)
         (.withMethodBody
@@ -346,7 +345,7 @@
         ;;  supports IMapEntry and 2-element IPersistentVector
         (.withMethodBody
           "cons" (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                   desc/cd-ipcoll (into-array ClassDesc [ConstantDescs/CD_Object]))
+                   desc/cd-ipcoll desc/objects1)
           ClassFile/ACC_PUBLIC
           (fn [^CodeBuilder code]
             (let [check-vec (.newLabel code)
@@ -360,12 +359,12 @@
               (.checkcast code desc/cd-imape)
               (.invokeinterface code desc/cd-imape "key"
                                 (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                  ConstantDescs/CD_Object (make-array ClassDesc 0)))
+                                  ConstantDescs/CD_Object desc/objects0))
               (.aload code 1)
               (.checkcast code desc/cd-imape)
               (.invokeinterface code desc/cd-imape "val"
                                 (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                  ConstantDescs/CD_Object (make-array ClassDesc 0)))
+                                  ConstantDescs/CD_Object desc/objects0))
               (.invokevirtual code this-cd "assoc" assoc-mtd)
               (.areturn code)
 
@@ -378,7 +377,7 @@
               (.checkcast code desc/cd-ipvec)
               (.invokeinterface code desc/cd-ipvec "count"
                                 (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                  ConstantDescs/CD_int (make-array ClassDesc 0)))
+                                  ConstantDescs/CD_int desc/objects0))
               (.iconst_2 code)
               (.if_icmpne code throw-uoe)
               (.aload code 0)
@@ -408,7 +407,7 @@
               (.athrow code))))
         ;; 5. IPersistentCollection.empty() -> UnsupportedOperationException (fixed-field records cannot be emptied)
         (.withMethodBody
-          "empty" (^[ClassDesc ClassDesc/1] MethodTypeDesc/of desc/cd-ipcoll (make-array ClassDesc 0))
+          "empty" (^[ClassDesc ClassDesc/1] MethodTypeDesc/of desc/cd-ipcoll desc/objects0)
           ClassFile/ACC_PUBLIC
           (fn [^CodeBuilder code]
             (.new_ code desc/cd-uoe)
@@ -421,7 +420,7 @@
         ;; 6. IPersistentCollection.equiv(Object o) -> delegate to this.equals(o)
         (.withMethodBody
           "equiv" (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                    ConstantDescs/CD_boolean (into-array ClassDesc [ConstantDescs/CD_Object]))
+                    ConstantDescs/CD_boolean desc/objects1)
           ClassFile/ACC_PUBLIC
           (fn [^CodeBuilder code]
             (let [not-same-ref   (.newLabel code)
@@ -501,7 +500,7 @@
       ;; IPersistentMap meta()
       (.withMethodBody
         "meta"
-        (^[ClassDesc ClassDesc/1] MethodTypeDesc/of desc/cd-ipmap (make-array ClassDesc 0))
+        (^[ClassDesc ClassDesc/1] MethodTypeDesc/of desc/cd-ipmap desc/objects0)
         ClassFile/ACC_PUBLIC
         (fn [^CodeBuilder code]
           (.aload code 0)
@@ -529,9 +528,9 @@
   (let [create-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
                      this-cd (into-array ClassDesc [desc/cd-ipmap]))
         val-at-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                     ConstantDescs/CD_Object (into-array ClassDesc [ConstantDescs/CD_Object]))
+                     ConstantDescs/CD_Object desc/objects1)
         rt-meta-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                      desc/cd-ipmap (into-array ClassDesc [ConstantDescs/CD_Object]))]
+                      desc/cd-ipmap desc/objects1)]
     (->> (fn [^CodeBuilder code]
            (.new_ code this-cd)
            (.dup code)
@@ -555,7 +554,7 @@
         ;; int count()
         (.withMethodBody
           "count"
-          (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_int (make-array ClassDesc 0))
+          (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_int desc/objects0)
           ClassFile/ACC_PUBLIC
           (fn [^CodeBuilder code]
             (.loadConstant code (int n))
@@ -563,7 +562,7 @@
         ;; ISeq seq()
         (.withMethodBody
           "seq"
-          (^[ClassDesc ClassDesc/1] MethodTypeDesc/of desc/cd-iseq (make-array ClassDesc 0))
+          (^[ClassDesc ClassDesc/1] MethodTypeDesc/of desc/cd-iseq desc/objects0)
           ClassFile/ACC_PUBLIC
           (fn [^CodeBuilder code]
             (if (zero? n)
@@ -573,12 +572,12 @@
                                  desc/cd-pam
                                  (into-array ClassDesc [(.arrayType ConstantDescs/CD_Object)]))
                     seq-mtd    (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                 desc/cd-iseq (make-array ClassDesc 0))]
+                                 desc/cd-iseq desc/objects0)]
                 ;; Allocate Object[2 * n]
                 (.loadConstant code (int (* 2 n)))
                 (.anewarray code ConstantDescs/CD_Object)
                 ;; Populate [kw0, val0, kw1, val1, ...]
-                (doseq [[idx {:keys [^String name ^ClassDesc cd ^TypeKind tk]}] (map-indexed vector comp-list)]
+                (doseq [[^long idx {:keys [^String name ^ClassDesc cd ^TypeKind tk]}] (map-indexed vector comp-list)]
                   (let [base (* 2 idx)]
                     ;; arr[2*idx] = __kw_<name>
                     (.dup code)
@@ -636,5 +635,5 @@
            (.iload code hash-slot)
            (.ireturn code)))
        (.withMethodBody cb "hasheq"
-         (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_int (make-array ClassDesc 0))
+         (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_int desc/objects0)
          ClassFile/ACC_PUBLIC)))

@@ -107,9 +107,7 @@
                  (.withField "__meta" desc/cd-ipmap (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_FINAL))
                  (.withField "_hasheq" ConstantDescs/CD_int ClassFile/ACC_PRIVATE)
                  ;; RecordAttribute
-                 (.with
-                   ^ClassElement
-                   (RecordAttribute/of ^List (mapv :info comp-list)))
+                 (.with ^ClassElement (RecordAttribute/of ^List (mapv :info comp-list)))
                  ;; All the component fields and their accessors
                  (emit/with-component-fields this-cd comp-list)
                  (emit/with-methods this-cd methods)
@@ -132,17 +130,17 @@
                (when-not (contains? overridden "equals")
                  (emit/object-method cb this-cd "equals"
                                      (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                       ConstantDescs/CD_boolean (into-array ClassDesc [ConstantDescs/CD_Object]))
+                                       ConstantDescs/CD_boolean desc/objects1)
                                      bsm-args))
                (when-not (contains? overridden "hashCode")
                  (emit/object-method cb this-cd "hashCode"
                                      (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                       ConstantDescs/CD_int (make-array ClassDesc 0))
+                                       ConstantDescs/CD_int desc/objects0)
                                      bsm-args))
                (when-not (contains? overridden "toString")
                  (emit/object-method cb this-cd "toString"
                                      (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-                                       ConstantDescs/CD_String (make-array ClassDesc 0))
+                                       ConstantDescs/CD_String desc/objects0)
                                      bsm-args)))))
          (.build *default-classfile* this-cd))))
 
@@ -156,7 +154,6 @@
         fqcn-sym   (symbol fqcn)
         pos-ctor   (symbol (str "->" rec-name))
         map-ctor   (symbol (str "map->" rec-name))
-        ;; Notice :tag is resolved directly at macroexpansion time (no 'quote wrapper needed)
         comp-specs (map
                      (fn [f]
                        {:name (munge (str f))
@@ -205,7 +202,7 @@
         ^DynamicClassLoader cl (RT/makeClassLoader)]
     (when *compile-files*
       (Compiler/writeClassFile internal-name bytecode))
-    (.defineClass cl fqcn bytecode nil)
+    (.defineClass cl fqcn bytecode &form)
 
     ;; Now that the class is registered in DynamicClassLoader's cache, emit the Clojure forms
     `(do
@@ -230,10 +227,9 @@
                                                         (with-meta clean-f {:tag tag}))]
                                           [bound-f `(. ~this-sym ~clean-f)])))
                                     fields)]]
-           `(def ~(with-meta var-sym {:private true})
-              (fn ~typed-params
-                (let [~@field-binds]
-                  ~@body))))
+           `(defn- ~var-sym ~typed-params
+              (let [~@field-binds]
+                ~@body)))
 
        ;; Positional and map constructors
        (defn ~(with-meta pos-ctor {:tag rec-name}) [~@fields]
@@ -250,9 +246,9 @@
 
   (defjrecord Item [^String title ^long qty]
     Describable
-    (describe [this tag] (str tag ": " title " x" qty))
+    (describe [_ tag] (str tag ": " title " x" qty))
     Object
-    (toString [this] (str title "(" qty ")")))
+    (toString [_] (str title "(" qty ")")))
 
   (let [a (map->Item {:title "Widget" :qty 3})
         b (assoc a :qty 5)
@@ -270,7 +266,7 @@
   (def r2 (read-string (pr-str r1)))
 
   (pr-str r1)
-  ;; => "#your_ns.Item{:title \"Widget\", :qty 3}"
+  ;; => "#jrecord.core.Item{:title \"Widget\", :qty 3}"
 
 
   (= r1 r2)        ;; => true

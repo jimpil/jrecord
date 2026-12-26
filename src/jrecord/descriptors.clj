@@ -3,6 +3,7 @@
                          IRecord ISeq Keyword MapEntry PersistentArrayMap RT Seqable Util Var]
            [java.lang Record]
            [java.lang.constant ClassDesc ConstantDescs DirectMethodHandleDesc DirectMethodHandleDesc$Kind MethodHandleDesc MethodTypeDesc]
+           [java.lang.invoke TypeDescriptor]
            [java.lang.runtime ObjectMethods]))
 
 (defn of-class ^ClassDesc [^Class cls] (-> cls .descriptorString ClassDesc/ofDescriptor))
@@ -29,6 +30,9 @@
 (def ^ClassDesc cd-ipvec       (of-class IPersistentVector))
 (def ^ClassDesc cd-util        (of-class Util))
 (def ^ClassDesc cd-ihasheq     (of-class IHashEq))
+(def ^ClassDesc/1 objects0     (make-array ClassDesc 0))
+(def ^ClassDesc/1 objects1     (into-array ClassDesc [ConstantDescs/CD_Object]))
+(def ^ClassDesc/1 objects2     (into-array ClassDesc (repeat 2 ConstantDescs/CD_Object)))
 
 (def ^DirectMethodHandleDesc bootstrap-method-handle
   (MethodHandleDesc/ofMethod
@@ -40,15 +44,13 @@
       (into-array ClassDesc
                   [ConstantDescs/CD_MethodHandles_Lookup
                    ConstantDescs/CD_String
-                   (of-class java.lang.invoke.TypeDescriptor)
+                   (of-class TypeDescriptor)
                    ConstantDescs/CD_Class
                    ConstantDescs/CD_String
                    (.arrayType ConstantDescs/CD_MethodHandle)]))))
 
 (def ^MethodTypeDesc mtd-util-equiv
-  (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-    ConstantDescs/CD_boolean (into-array ClassDesc [ConstantDescs/CD_Object ConstantDescs/CD_Object])))
+  (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_boolean objects2))
 
 (def ^MethodTypeDesc mtd-util-hasheq
-  (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
-    ConstantDescs/CD_int (into-array ClassDesc [ConstantDescs/CD_Object])))
+  (^[ClassDesc ClassDesc/1] MethodTypeDesc/of ConstantDescs/CD_int objects1))
