@@ -1,7 +1,6 @@
 (ns jrecord.core
   (:require [clojure.string :as str]
             [jrecord.descriptors :as desc]
-            [jrecord.flags :as flags]
             [jrecord.resolve :as res]
             [jrecord.emit :as emit])
   (:import [clojure.lang DynamicClassLoader IPersistentMap PersistentArrayMap RT]
@@ -15,8 +14,7 @@
 (set! *warn-on-reflection* true)
 
 (defonce ^:dynamic ^ClassFile *default-classfile* (ClassFile/of))
-
-(defonce object-tags #{'Object 'java.lang.Object})
+(defonce ^:private object-tags #{'Object 'java.lang.Object})
 (defonce ^:private primitive-tags
   #{'long 'double 'int 'float 'boolean 'byte 'short 'char
     Long/TYPE Double/TYPE Integer/TYPE Float/TYPE
