@@ -40,23 +40,6 @@
                          :arity arg-count
                          :interfaces interfaces})))))
 
-(defn print-jrecord
-  "Prints a jrecord instance in #ns.Record{:k v} format w/o allocating an intermediate map."
-  [rec ^Writer w print-fn]
-  (.write w "#")
-  (.write w (.getName (class rec)))
-  (.write w "{")
-  (when-some [s (seq rec)]
-    (loop [entries s]
-      (let [^Map$Entry e (first entries)]
-        (print-fn (.getKey e) w)
-        (.write w " ")
-        (print-fn (.getValue e) w))
-      (when-some [more (next entries)]
-        (.write w ", ")
-        (recur more))))
-  (.write w "}"))
-
 (defonce clj-ifaces
   [desc/cd-irecord
    desc/cd-associative

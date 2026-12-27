@@ -7,9 +7,9 @@ The JVM bytecode is generated on the fly using the native class-file api.
 
 ## Why 
 Java records were not around back when Clojure introduced `defrecord`. If they had been, I suspect they would have been
-preferred, simply because they share the same *transparent data carrier* philosophy. Moreover, there are some interop 
-benefits on the table - i.e. several modern Java features depend on native records (via `Class.isRecord`), so being able 
-to define real Java records does have some value. Not to mention that the names match... ;) 
+preferred, simply because they share the same *transparent data carrier* philosophy. Moreover, there are some 'trust', 
+and interop benefits on the table - i.e. several modern Java features depend on native records (via `Class.isRecord`), 
+so being able to define them from Clojure does have some value. Not to mention that the names match... ;) 
  
 ### Features
 
@@ -24,7 +24,7 @@ Long story short, `defjrecord` will produce a Java record implementing the follo
 - `clojure.lang.IObj` - enables `meta`/`with-meta`
 - `clojure.lang.IRecord` - enables `record?`
 
-It will also define a public/static `.create(IPersistentMap m)` method. 
+It will also define a static `.create(IPersistentMap m)` method. 
 Optimised keyword accessors, and cached `_hasheq` are included as well. 
 
 ## How
@@ -85,7 +85,20 @@ Since new members cannot be added to a Java record, it follows that existing mem
 Therefore, avoid calling `dissoc` (even if they key doesn't exist), as it will throw.
 
 ### `empty`
-Same as `dissoc` - i.e. not supported. 
+Same as `dissoc` - i.e. not supported.
+
+## But why not have parity? 
+The way I see it, open records are counter-intuitive. If I want a map (with open semantics), 
+I use a map, and if I need a nominal type with *specific* members, I use `deftype`/`defrecord` -
+mixing the two feels like crossing a line (i.e. too much magic). Simply put, a record which can hold 
+arbitrary data (via a hidden `__extmap`) cannot be called a *transparent* data carrier. 
+Metadata is somewhat different, as they really don't participate in anything. 
+
+
+## Requirements 
+
+- JDK 24+ (hard requirement due to the Class-File api)
+- Clojure 1.12+ (ideally)
 
 ## License
 
