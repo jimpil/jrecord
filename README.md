@@ -87,6 +87,11 @@ Therefore, avoid calling `dissoc` (even if they key doesn't exist), as it will t
 ### `empty`
 Same as `dissoc` - i.e. not supported.
 
+### Serialization 
+The way serialization works on Java records is by serializing their components, and reconstructing them back
+via the canonical constructor. This will simply not work with hidden fields (i.e. `__meta` & `__hasheq`).
+Therefore, the class produced by `defjrecord` does NOT implement `java.io.Serializable`.
+
 ## But why not have parity? 
 The way I see it, open records are counter-intuitive. If I want a map (with open semantics), 
 I use a map, and if I need a nominal type with *specific* members, I use `deftype`/`defrecord` -
