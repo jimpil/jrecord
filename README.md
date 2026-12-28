@@ -3,7 +3,13 @@
 ## What
 
 An alternative (but *not* a drop-in replacement) to Clojure's `defrecord`, backed by a native Java record.
-The JVM bytecode is generated on the fly using the native class-file api.
+The JVM bytecode is generated on the fly using the class-file api (introduced in JDK-24).
+
+It's worth noting that, although the generated class is valid JVM bytecode, it could NOT have been written in Java source!
+In other words, `javac` forbids declaring instance fields (like `__meta` & `__hasheq`) inside a `java.lang.Record`.
+However, the JVM specification itself allows extra private fields in a record class-file, as long as the Record attribute 
+only lists the true components. Therefore, attempting to decompile the `.class` file back to Java source (i.e. `.java`), 
+is unlikely to be particularly helpful.
 
 ## Why 
 Java records were not around back when Clojure introduced `defrecord`. If they had been, I suspect they would have been
@@ -78,7 +84,7 @@ whereas `defjrecord` will NOT. As a result, the following don't work quite the s
 
 ### `assoc`/`conj`
 These will work the same across both constructs, as long as the key being associated already exists. If it doesn't, the Java record (per `defjrecord`) will throw. In other words, Java records have fixed members, and `defjrecord` does **NOT** 
-have an `__extmap` field.
+declare an `__extmap` field.
 
 ### `dissoc`
 Since new members cannot be added to a Java record, it follows that existing members cannot be removed either. 
@@ -87,17 +93,19 @@ Therefore, avoid calling `dissoc` (even if they key doesn't exist), as it will t
 ### `empty`
 Same as `dissoc` - i.e. not supported.
 
-### Serialization 
-The way serialization works on Java records is by serializing their components, and reconstructing them back
-via the canonical constructor. This will simply not work with hidden fields (i.e. `__meta` & `__hasheq`).
-Therefore, the class produced by `defjrecord` does NOT implement `java.io.Serializable`.
+### Serialization
+The class produced by `defjrecord` does implement `java.io.Serializable`. However, there are some key differences
+from `defrecord`, which boil down to how standard Class VS Record serialization works. Basically, 
+the former reflects over non-transient fields, whereas the latter strictly reads the Record components, 
+and calls the canonical constructor. As a consequence, hidden instance fields (e.g. `__meta` & `__hasheq`) are *NOT* 
+preserved across serialization (i.e. you will get `null` & `0` respectively).  
 
 ## But why not have parity? 
 The way I see it, open records are counter-intuitive. If I want a map (with open semantics), 
 I use a map, and if I need a nominal type with *specific* members, I use `deftype`/`defrecord` -
 mixing the two feels like crossing a line (i.e. too much magic). Simply put, a record which can hold 
 arbitrary data (via a hidden `__extmap`) cannot be called a *transparent* data carrier. 
-Metadata is somewhat different, as they really don't participate in anything. 
+Metadata is somewhat different, as they really don't participate in anything.
 
 
 ## Requirements 

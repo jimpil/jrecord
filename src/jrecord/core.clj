@@ -4,12 +4,11 @@
             [jrecord.resolve :as res]
             [jrecord.emit :as emit])
   (:import [clojure.lang DynamicClassLoader IPersistentMap PersistentArrayMap RT]
-           [java.io Writer]
            [java.lang.classfile ClassBuilder ClassElement ClassFile TypeKind]
            [java.lang.classfile.attribute RecordAttribute RecordComponentInfo]
            [java.lang.constant ClassDesc ConstantDesc ConstantDescs DirectMethodHandleDesc$Kind MethodHandleDesc MethodTypeDesc]
            [java.lang.reflect AccessFlag Method Modifier]
-           [java.util List Map$Entry]))
+           [java.util List]))
 
 (set! *warn-on-reflection* true)
 
@@ -40,13 +39,14 @@
                          :arity arg-count
                          :interfaces interfaces})))))
 
-(defonce clj-ifaces
+(defonce base-ifaces
   [desc/cd-irecord
    desc/cd-associative
    desc/cd-counted
    desc/cd-seqable
    desc/cd-iobj
-   desc/cd-ihasheq])
+   desc/cd-ihasheq
+   desc/cd-serializable])
 
 (defonce ^AccessFlag/1 PUBLIC-FINAL (into-array AccessFlag [AccessFlag/PUBLIC AccessFlag/FINAL]))
 
@@ -73,7 +73,7 @@
         bsm-args (into-array ConstantDesc (into [this-cd names-str] getter-handles))]
     (->> (fn [^ClassBuilder cb]
            (let [^AccessFlag/1 access-flags PUBLIC-FINAL
-                 all-ifaces (into clj-ifaces (map desc/of-class) interfaces)
+                 all-ifaces (into base-ifaces (map desc/of-class) interfaces)
                  comp-cds (mapv :cd comp-list)
                  ctor-mtd (^[ClassDesc ClassDesc/1] MethodTypeDesc/of
                             ConstantDescs/CD_void
@@ -87,8 +87,8 @@
                  (.withSuperclass desc/cd-record)
                  (.withInterfaceSymbols ^List all-ifaces)
                  ;; Hidden __meta field (NOT added to RecordAttribute or bsm-args!)
-                 (.withField "__meta" desc/cd-ipmap (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_FINAL))
-                 (.withField "_hasheq" ConstantDescs/CD_int ClassFile/ACC_PRIVATE)
+                 (.withField "__meta" desc/cd-ipmap (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_FINAL ClassFile/ACC_TRANSIENT))
+                 (.withField "_hasheq" ConstantDescs/CD_int (bit-or ClassFile/ACC_PRIVATE ClassFile/ACC_TRANSIENT))
                  ;; RecordAttribute
                  (.with ^ClassElement (RecordAttribute/of ^List (mapv :info comp-list)))
                  ;; All the component fields and their accessors

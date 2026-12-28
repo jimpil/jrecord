@@ -1,6 +1,7 @@
 (ns jrecord.descriptors
   (:import [clojure.lang Associative Counted IFn IHashEq IMapEntry IObj IPersistentCollection IPersistentMap IPersistentVector
                          IRecord ISeq Keyword MapEntry PersistentArrayMap RT Seqable Util Var]
+           [java.io Serializable]
            [java.lang Record]
            [java.lang.constant ClassDesc ConstantDescs DirectMethodHandleDesc DirectMethodHandleDesc$Kind MethodHandleDesc MethodTypeDesc]
            [java.lang.invoke TypeDescriptor]
@@ -30,6 +31,7 @@
 (def ^ClassDesc cd-ipvec       (of-class IPersistentVector))
 (def ^ClassDesc cd-util        (of-class Util))
 (def ^ClassDesc cd-ihasheq     (of-class IHashEq))
+(def ^ClassDesc cd-serializable (of-class Serializable))
 (def ^ClassDesc/1 objects0     (make-array ClassDesc 0))
 (def ^ClassDesc/1 objects1     (into-array ClassDesc [ConstantDescs/CD_Object]))
 (def ^ClassDesc/1 objects2     (into-array ClassDesc (repeat 2 ConstantDescs/CD_Object)))

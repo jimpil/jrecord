@@ -1,7 +1,8 @@
 (ns jrecord.core-test
   (:require [clojure.test :refer [deftest is testing]]
             [jrecord.core :refer [defjrecord]])
-  (:import [java.lang.reflect RecordComponent]
+  (:import [java.io ByteArrayInputStream ByteArrayOutputStream NotSerializableException ObjectInputStream ObjectOutputStream Serializable]
+           [java.lang.reflect RecordComponent]
            [java.util HashMap HashSet]))
 
 (set! *warn-on-reflection* true)
@@ -297,3 +298,47 @@
       (.add jset r1)
       (is (= :ok (.get jmap r2)))
       (is (.contains jset r2)))))
+
+(defjrecord SampleJRecord [a b])
+
+(defn- round-trip-java-serialize
+  "Serializes an object to a byte array and deserializes it back."
+  [obj]
+  (let [baos (ByteArrayOutputStream.)]
+    (with-open [oos (ObjectOutputStream. baos)]
+      (.writeObject oos obj))
+    (with-open [bais (ByteArrayInputStream. (.toByteArray baos))
+                ois  (ObjectInputStream. bais)]
+      (.readObject ois))))
+
+(deftest jrecord-java-serialization-test
+  (testing "JVM recognizes the class as a true Java Record and Serializable"
+    (is (.isRecord SampleJRecord)
+        "Class must carry the JVM Record attribute so ObjectInputStream uses canonical constructor")
+    (is (isa? SampleJRecord Serializable)))
+
+  (testing "Basic round-trip serialization preserves values, equality, and hashCode"
+    (let [original (->SampleJRecord "hello" 42)
+          ;; Force hashCode calculation before serializing to populate __hasheq
+          orig-hash (.hashCode original)
+          ^SampleJRecord restored  (round-trip-java-serialize original)]
+      (is (not (identical? original restored)))
+      (is (= original restored))
+      (is (= "hello" (.a restored)))
+      (is (= 42 (.b restored)))
+      (is (= orig-hash (.hashCode restored))
+          "__hasheq should lazily recompute cleanly after deserialization")))
+
+  (testing "Metadata (__meta) is safely ignored during serialization and reset to nil"
+    (let [;; Even with non-serializable metadata (like a function), record serialization should succeed
+          with-fn-meta (with-meta (->SampleJRecord "hello" 42) {:fn (fn [] :not-serializable)})
+          restored     (round-trip-java-serialize with-fn-meta)]
+      (is (= with-fn-meta restored))
+      (is (nil? (meta restored))
+          "Canonical constructor should initialize __meta to nil")))
+
+  (testing "Fails with NotSerializableException when a component value is not serializable"
+    (let [bad-record (->SampleJRecord "ok" (Object.))]
+      (is (thrown? NotSerializableException
+                   (round-trip-java-serialize bad-record))))))
+
