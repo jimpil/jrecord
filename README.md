@@ -21,14 +21,14 @@ so being able to define them from Clojure does have some value. Not to mention t
 
 Long story short, `defjrecord` will produce a Java record implementing the following Clojure interfaces:
 
-- `clojure.lang.ILookup` - enables member-lookup via keywords
+- `clojure.lang.ILookup` - enables member lookup via keywords
 - `clojure.lang.Counted` - enables `count`
 - `clojure.lang.Seqable` - enables `seq` - enables `keys`/`vals`
 - `clojure.lang.IPersistentCollection` - enables `cons`/`equiv`
 - `clojure.lang.Associative` - enables `assoc`/`contains?`
 - `clojure.lang.IHashEq` - enables `hash` & stable equality
 - `clojure.lang.IObj` - enables `meta`/`with-meta`
-- `clojure.lang.IRecord` - enables `record?`
+- `clojure.lang.IRecord` - enables `record?` - enables compatibility with `clojure.walk`, `nippy` etc. 
 
 It will also define a static `.create(IPersistentMap m)` method. 
 Optimised keyword accessors, and cached `_hasheq` are included as well. 
@@ -101,12 +101,11 @@ and calls the canonical constructor. As a consequence, hidden instance fields (e
 preserved across serialization (i.e. you will get `null` & `0` respectively).  
 
 ## But why not have parity? 
-The way I see it, open records are counter-intuitive. If I want a map (with open semantics), 
+The way I see it, open records are counter-intuitive. If I want an associative data-structure (with open semantics), 
 I use a map, and if I need a nominal type with *specific* members, I use `deftype`/`defrecord` -
 mixing the two feels like crossing a line (i.e. too much magic). Simply put, a record which can hold 
 arbitrary data (via a hidden `__extmap`) cannot be called a *transparent* data carrier. 
 Metadata is somewhat different, as they really don't participate in anything.
-
 
 ## Requirements 
 
