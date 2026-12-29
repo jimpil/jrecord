@@ -150,7 +150,7 @@
             (if (symbol? item)
               (update acc :interfaces conj item)
               (let [[mname params & body] item
-                    mname-str (str mname)
+                    mname-str  (name (symbol mname))
                     idx        (count (:methods acc))
                     field-name (str "__fn_" (munge mname-str) "_" idx)
                     var-sym    (symbol (str rec-name field-name))]
@@ -255,7 +255,57 @@
   (= r1 r2)        ;; => true
   (instance? Item r2) ;; => true
 
+  ;; BENCHMARKS
+  ;; ==========
+  (defn- time-compile [label f n]
+    ;; Warmup (500 classes)
+    (dotimes [_ 500] (f))
+    ;; Measure (1,000 classes)
+    (let [t0 (System/nanoTime)]
+      (dotimes [_ n] (f))
+      (let [elapsed-ms (/ (- (System/nanoTime) t0) 1e6)]
+        (printf "%s: %.2f ms total (%.3f ms / record)\n"
+                label elapsed-ms (/ elapsed-ms n))
+        (flush))))
 
+  (time-compile "defrecord"
+                #(let [s (gensym "CljRec")]
+                   (eval `(defrecord ~s [~(with-meta 'a {:tag String})
+                                           ~(with-meta 'b {:tag 'long})
+                                           ~(with-meta 'c {:tag 'double})
+                                           ~(with-meta 'd {:tag 'Object})])))
+                1000)
+
+  (time-compile "defjrecord"
+                #(let [s (gensym "JavaRec")]
+                   (eval `(defjrecord ~s [~(with-meta 'a {:tag String})
+                                            ~(with-meta 'b {:tag 'long})
+                                            ~(with-meta 'c {:tag 'double})
+                                            ~(with-meta 'd {:tag 'Object})])))
+                1000)
+  (time-compile
+    "defrecord (with protocols)"
+    #(let [s (gensym "CljRec")]
+       (eval `(defrecord ~s [~'a ~'b ~'c ~'d]
+                Describable
+                (describe [~'_ ~'tag]
+                  (str ~'tag ": " ~'a " (" ~'b ")"))
+                Object
+                (toString [~'_]
+                  (str ~'a ":" ~'b)))))
+    1000)
+
+  (time-compile
+    "defjrecord (with protocols)"
+    #(let [s (gensym "JavaRec")]
+       (eval `(defjrecord ~s [~'a ~'b ~'c ~'d]
+                Describable
+                (describe [~'_ ~'tag]
+                  (str ~'tag ": " ~'a " (" ~'b ")"))
+                Object
+                (toString [~'_]
+                  (str ~'a ":" ~'b)))))
+    1000)
 
   )
 

@@ -28,23 +28,22 @@ Long story short, `defjrecord` will produce a Java record implementing the follo
 - `clojure.lang.Associative` - enables `assoc`/`contains?`
 - `clojure.lang.IHashEq` - enables `hash` & stable equality
 - `clojure.lang.IObj` - enables `meta`/`with-meta`
-- `clojure.lang.IRecord` - enables `record?` - enables compatibility with `clojure.walk`, `nippy` etc. 
+- `clojure.lang.IRecord` - enables `record?` - enables compatibility with `clojure.walk` (value transformations only),`nippy` etc. 
 
 It will also define a static `.create(IPersistentMap m)` method. 
 Optimised keyword accessors, and cached `_hasheq` are included as well. 
 
 ## How
- 
-There is no api really - just a single macro (i.e. `defjrecord`), so I like to refer to it w/o alias:
+
+The API consists of a single macro, `defjrecord`:
 
 ```clj
 (require '[jrecord.core :refer [defjrecord])
 
-;; define dummy protocol 
 (defprotocol Describable 
   (describe [this tag]))
  
-;; define Java record with inline protocol impl  
+;; Define a Java record with inline protocol & interface implementations
 (defjrecord Item [^String title ^long qty]
   Describable
   (describe [this tag] 
@@ -77,35 +76,41 @@ There is no api really - just a single macro (i.e. `defjrecord`), so I like to r
        :custom-str   (str b)}))            ;; "Widget(5)"    
 ```
 
-## `defjrecord` VS `defrecord`
+## `defjrecord` vs. `defrecord`
 
-The main difference is essentially the fact that standard `defrecord` will produce a class implementing `IPersistentMap`, 
-whereas `defjrecord` will NOT. As a result, the following don't work quite the same (or don't work at all).
+Unlike `defrecord`, `defjrecord` does **not** implement `IPersistentMap` or maintain a hidden `__extmap` for extra keys. 
+Java records have fixed components, leading to a few intentional differences:
 
-### `assoc`/`conj`
-These will work the same across both constructs, as long as the key being associated already exists. If it doesn't, the Java record (per `defjrecord`) will throw. In other words, Java records have fixed members, and `defjrecord` does **NOT** 
-declare an `__extmap` field.
+| Operation | `defrecord` | `defjrecord` |
+| :--- | :--- | :--- |
+| **Unknown key `assoc`** | Stores key in `__extmap` | Throws (`UnsupportedOperationException`) |
+| **`dissoc`** | Downgrades to a plain map | Throws (`UnsupportedOperationException`) |
+| **Serialization** | Serializes all non-transient fields | Serializes record components only (`__meta` & `_hasheq` reset to `null`/`0`) |
 
-### `dissoc`
-Since new members cannot be added to a Java record, it follows that existing members cannot be removed either. 
-Therefore, avoid calling `dissoc` (even if they key doesn't exist), as it will throw.
 
-### `empty`
-Same as `dissoc` - i.e. not supported.
+## But why closed semantics?
 
-### Serialization
-The class produced by `defjrecord` does implement `java.io.Serializable`. However, there are some key differences
-from `defrecord`, which boil down to how standard Class VS Record serialization works. Basically, 
-the former reflects over non-transient fields, whereas the latter strictly reads the Record components, 
-and calls the canonical constructor. As a consequence, hidden instance fields (e.g. `__meta` & `_hasheq`) are *NOT* 
-preserved across serialization (i.e. you will get `null` & `0` respectively).  
+Standard `defrecord` prioritizes full `IPersistentMap` compatibility, allowing arbitrary keys via a hidden `__extmap`, 
+so records can flow through generic map-transforming pipelines. `defjrecord` makes a different trade-off to honor Java's
+*transparent data carrier* contract. If a record silently stores extra state in a hidden `__extmap`, 
+its state is no longer fully described by its record components (per `Class.getRecordComponents()`), breaking the 
+guarantees that Java reflection, serialization, and pattern matching rely on. 
 
-## But why not have parity? 
-The way I see it, open records are counter-intuitive. If I want an associative data-structure (with open semantics), 
-I use a map, and if I need a nominal type with *specific* members, I use `deftype`/`defrecord` -
-mixing the two feels like crossing a line (i.e. too much magic). Simply put, a record which can hold 
-arbitrary data (via a hidden `__extmap`) cannot be called a *transparent* data carrier. 
-Metadata is somewhat different, as they really don't participate in anything.
+In short: use a plain map when you want open, extensible data, and prefer `defjrecord` when you want a strict, 
+nominal value type.
+
+## Compile-Time performance
+This is fairly tricky to measure, but for what it's worth, here is what I am seeing on this laptop:
+
+### Average time per record (`eval` + classloading across 1,000 warmed definitions on JDK 26):
+
+| Definition Type | `defrecord` | `defjrecord` | Speedup |
+| :--- | :--- | :--- | :--- |
+| **4 type-hinted fields (no impls)** | 5.75 ms | **1.95 ms** | **~2.9x faster** |
+| **4 fields + 1 protocol (1 method) + `toString`** | 6.05 ms | **3.36 ms** | **~1.8x faster** |
+
+It may well be, that these performance gains start disappearing, as the number of inline impls grows, 
+simply because there is more and more looping in Clojure (as opposed to Java). Nonetheless, this is clearly usable.
 
 ## Requirements 
 
